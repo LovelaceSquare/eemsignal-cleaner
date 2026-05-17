@@ -1,0 +1,2565 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>EEM Cleaner</title>
+<!--
+EEM Cleaner UI v4.1
+HTML/JavaScript frontend for the MATLAB EEMCleaner app.
+Current workflow: load 2D EEMs or 3D cubes, view cube means by default,
+inspect cube samples one by one, draw/import pixel masks, apply MATLAB-side
+imputation, and export cleaned data.
+-->
+<style>
+/* ====================================================================
+   CSS Variables - Design System
+   ==================================================================== */
+:root {
+    --bg-primary: #E8EBED; --bg-secondary: #F2F4F6; --bg-tertiary: #EBF0F4;
+    --text-primary: #1E293B; --text-secondary: #64748B; --text-tertiary: #94A3B8;
+    --border-color: #E2E8F0;
+    --accent-primary: #42A5F5; --accent-secondary: #90CAF9;
+    --accent-gradient-start: #90CAF9; --accent-gradient-end: #64B5F6;
+    --button-bg: #F1F5F9; --button-border: #E2E8F0; --button-text: #475569;
+    --shadow-color: rgba(0, 0, 0, 0.05); --shadow-accent: rgba(100, 181, 246, 0.3);
+    --status-indicator: #10B981; --error-color: #EF4444; --warning-color: #F59E0B;
+    --grid-color: rgba(0, 0, 0, 0.08);
+    --axis-text: #64748B;
+    --eem-nan-color: #333333;
+    --mask-overlay-alpha: 0.45;
+}
+body.dark-mode {
+    --bg-primary: #0F172A; --bg-secondary: #1E293B; --bg-tertiary: #334155;
+    --text-primary: #F1F5F9; --text-secondary: #CBD5E1; --text-tertiary: #94A3B8;
+    --border-color: #334155;
+    --accent-primary: #60A5FA; --accent-secondary: #93C5FD;
+    --accent-gradient-start: #60A5FA; --accent-gradient-end: #3B82F6;
+    --button-bg: #334155; --button-border: #475569; --button-text: #E2E8F0;
+    --shadow-color: rgba(0, 0, 0, 0.3); --shadow-accent: rgba(59, 130, 246, 0.4);
+    --status-indicator: #34D399; --error-color: #F87171; --warning-color: #FBBF24;
+    --grid-color: rgba(255, 255, 255, 0.08);
+    --axis-text: #94A3B8;
+    --eem-nan-color: #1a1a2e;
+}
+
+/* ---- Reset ---- */
+*, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', sans-serif;
+    background: var(--bg-primary); color: var(--text-primary);
+    overflow: hidden; height: 100vh; display: flex; flex-direction: column;
+    transition: background-color 0.3s ease, color 0.3s ease;
+}
+
+/* ---- Main Layout (2-column) ---- */
+.main-content {
+    flex: 1; display: flex; gap: 0; overflow: hidden;
+}
+
+/* ---- Left Panel ---- */
+.controls-panel {
+    width: 380px; min-width: 260px; max-width: 600px;
+    background: var(--bg-secondary); border-right: 1px solid var(--border-color);
+    overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px;
+    flex-shrink: 0;
+}
+.controls-panel::-webkit-scrollbar { width: 8px; }
+.controls-panel::-webkit-scrollbar-thumb { background: var(--border-color); border-radius: 4px; }
+
+/* ---- Resize Handle ---- */
+.resize-handle {
+    width: 6px; cursor: col-resize; background: transparent;
+    flex-shrink: 0; position: relative; z-index: 10;
+    transition: background 0.2s ease;
+}
+.resize-handle:hover, .resize-handle.active {
+    background: var(--accent-primary);
+}
+.resize-handle::after {
+    content: ''; position: absolute; top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    width: 2px; height: 32px; border-radius: 1px;
+    background: var(--border-color);
+    transition: background 0.2s ease;
+}
+.resize-handle:hover::after, .resize-handle.active::after {
+    background: white;
+}
+
+/* ---- Right Panel ---- */
+.charts-panel {
+    flex: 1; display: flex; flex-direction: column; gap: 0; padding: 8px; overflow: hidden;
+}
+
+/* ---- Section ---- */
+.section {
+    background: var(--bg-tertiary); border-radius: 14px; padding: 14px;
+    border: 1px solid var(--border-color); box-shadow: 0 1px 4px var(--shadow-color);
+}
+.section-title {
+    font-size: 13px; font-weight: 600; color: var(--text-secondary);
+    text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 10px;
+}
+
+/* ---- Buttons ---- */
+.btn-primary {
+    background: linear-gradient(135deg, var(--accent-gradient-start) 0%, var(--accent-gradient-end) 100%);
+    border: none; border-radius: 12px; padding: 12px 18px; color: white;
+    font-size: 16px; font-weight: 600; cursor: pointer;
+    box-shadow: 0 3px 10px var(--shadow-accent);
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+}
+.btn-primary:hover { box-shadow: 0 5px 16px var(--shadow-accent); transform: translateY(-1px); }
+.btn-primary:active { transform: translateY(0); }
+.btn-primary:disabled { opacity: 0.5; cursor: default; transform: none; box-shadow: none; }
+
+.btn-secondary {
+    background: var(--button-bg); border: 1px solid var(--button-border);
+    border-radius: 12px; padding: 10px 18px; color: var(--button-text);
+    font-size: 16px; font-weight: 500; cursor: pointer; transition: all 0.2s ease;
+    display: flex; align-items: center; justify-content: center; gap: 6px;
+}
+.btn-secondary:hover { background: var(--accent-secondary); border-color: var(--accent-primary); color: var(--text-primary); transform: translateY(-1px); }
+.btn-secondary:disabled { opacity: 0.5; cursor: default; transform: none; }
+
+.btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.btn-row-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+.btn-sm { padding: 8px 14px; font-size: 14px; border-radius: 10px; }
+
+/* ---- Param Box ---- */
+.param-box {
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    padding: 12px;
+    margin-bottom: 10px;
+}
+.param-box:last-child { margin-bottom: 0; }
+
+/* ---- Select ---- */
+.iter-select {
+    background: var(--bg-secondary); border: 1px solid var(--border-color);
+    border-radius: 8px; padding: 6px 10px; font-size: 14px;
+    color: var(--text-primary); cursor: pointer; width: 100%;
+    font-family: 'SF Mono', 'Consolas', 'Monaco', monospace;
+}
+.iter-select:focus { outline: none; border-color: var(--accent-primary); }
+
+/* ---- Form Controls ---- */
+.control-row {
+    display: flex; align-items: center; gap: 10px; margin-bottom: 8px;
+}
+.control-row:last-child { margin-bottom: 0; }
+.control-row label {
+    font-size: 14px; color: var(--text-secondary); min-width: 110px; flex-shrink: 0; font-weight: 500;
+}
+.control-row input[type="number"], .control-row select {
+    flex: 1; background: var(--bg-secondary); border: 1px solid var(--border-color);
+    border-radius: 8px; padding: 8px 10px; font-size: 14px; color: var(--text-primary);
+    font-family: 'SF Mono', 'Consolas', 'Monaco', monospace; outline: none;
+    transition: border-color 0.2s ease;
+}
+.control-row input[type="number"]:focus, .control-row select:focus {
+    border-color: var(--accent-primary); box-shadow: 0 0 0 2px rgba(66,165,245,0.15);
+}
+
+/* ---- Data Info ---- */
+.data-info-row {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 14px; color: var(--text-secondary); padding: 3px 0;
+}
+.data-info-label { font-weight: 500; }
+.data-info-value {
+    font-family: 'SF Mono', 'Consolas', 'Monaco', monospace;
+    color: var(--text-primary); font-weight: 600;
+}
+
+/* ---- Chart Container ---- */
+.chart-container {
+    flex: 1; background: var(--bg-secondary); border-radius: 12px; padding: 8px 10px;
+    border: 1px solid var(--border-color); box-shadow: 0 1px 4px var(--shadow-color);
+    display: flex; flex-direction: column; min-height: 0; margin-bottom: 6px;
+    position: relative; overflow: hidden;
+}
+.chart-container:last-child { margin-bottom: 0; }
+.chart-header {
+    display: flex; align-items: center;
+    margin-bottom: 4px; flex-shrink: 0; position: relative;
+}
+.chart-title { font-size: 16px; font-weight: 600; color: var(--text-primary); flex-shrink: 0; }
+.chart-subtitle {
+    font-size: 12px; font-weight: 500; color: var(--text-secondary);
+    margin-left: 10px; white-space: nowrap; flex-shrink: 0;
+}
+.chart-header-right { display: flex; align-items: center; gap: 8px; justify-content: flex-end; flex: 1; min-width: 0; }
+.chart-wrapper { flex: 1; position: relative; min-height: 0; display: flex; align-items: center; justify-content: center; }
+.chart-empty {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    height: 100%; color: var(--text-tertiary); font-size: 16px; font-style: italic; gap: 12px;
+}
+.chart-empty-icon { font-size: 48px; opacity: 0.4; }
+
+/* ---- Colorbar ---- */
+.colorbar-wrap {
+    display: flex; flex-direction: column; align-items: center; margin-left: 14px; gap: 4px;
+}
+#colorbar-canvas, #colorbar-canvas-2 {
+    border: 1px solid var(--border-color); border-radius: 4px;
+}
+.cb-label {
+    font-size: 10px; color: var(--text-tertiary);
+    font-variant-numeric: tabular-nums;
+    font-family: 'SF Mono', 'Consolas', 'Monaco', monospace;
+}
+
+/* ---- Variable Selector Modal ---- */
+.modal-overlay {
+    position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+    background: rgba(0,0,0,0.4); z-index: 2000;
+    display: flex; align-items: center; justify-content: center;
+}
+.modal-box {
+    background: var(--bg-secondary); border: 1px solid var(--border-color);
+    border-radius: 16px; padding: 20px; min-width: 340px; max-width: 420px;
+    box-shadow: 0 12px 40px rgba(0,0,0,0.25);
+}
+.modal-title {
+    font-size: 16px; font-weight: 600; color: var(--text-primary); margin-bottom: 12px;
+}
+.modal-list {
+    max-height: 280px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px;
+}
+.modal-item {
+    padding: 10px 14px; border-radius: 10px; cursor: pointer;
+    display: flex; justify-content: space-between; align-items: center;
+    background: var(--bg-tertiary); border: 1px solid transparent;
+    transition: all 0.15s ease;
+}
+.modal-item:hover {
+    border-color: var(--accent-primary); background: var(--bg-primary);
+}
+.modal-item-name { font-weight: 600; color: var(--text-primary); font-size: 14px; }
+.modal-item-size { font-size: 12px; color: var(--text-tertiary); font-family: 'SF Mono', 'Consolas', monospace; }
+
+/* ---- Tool Selector ---- */
+.tool-selector {
+    display: flex; gap: 6px; margin-bottom: 8px;
+}
+.tool-btn {
+    flex: 1; padding: 10px; border-radius: 10px; cursor: pointer;
+    background: var(--button-bg); border: 2px solid var(--button-border);
+    color: var(--button-text); display: flex; align-items: center; justify-content: center;
+    transition: all 0.2s ease;
+}
+.tool-btn:hover { border-color: var(--accent-secondary); color: var(--text-primary); }
+.tool-btn.active {
+    background: linear-gradient(135deg, var(--accent-gradient-start), var(--accent-gradient-end));
+    border-color: var(--accent-primary); color: white;
+}
+.slider-val {
+    font-size: 13px; font-weight: 600; color: var(--text-secondary);
+    min-width: 28px; text-align: center;
+    font-family: 'SF Mono', 'Consolas', 'Monaco', monospace;
+}
+input[type="range"] {
+    flex: 1; height: 6px; -webkit-appearance: none; appearance: none;
+    background: var(--border-color); border-radius: 3px; outline: none;
+}
+input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 18px; height: 18px; border-radius: 50%;
+    background: var(--accent-primary); cursor: pointer; border: 2px solid white;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.2);
+}
+
+/* ---- Drawing Overlay Canvas ---- */
+.chart-wrapper { position: relative; }
+.draw-overlay {
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    pointer-events: none; z-index: 5;
+}
+.chart-wrapper.drawing-active .draw-overlay { pointer-events: auto; cursor: crosshair; }
+.chart-wrapper.drawing-active { cursor: crosshair; }
+
+/* ---- Param hidden ---- */
+.param-hidden { display: none !important; }
+
+/* ---- Divider ---- */
+.divider { height: 1px; background: var(--border-color); margin: 3px 0; }
+
+/* ---- Burger Menu ---- */
+.dropdown { position: relative; display: inline-block; }
+.burger-menu {
+    display: none; position: absolute; top: 100%; right: 0; margin-top: 4px;
+    background: var(--bg-secondary); border: 1px solid var(--border-color);
+    border-radius: 12px; padding: 5px 0; min-width: 260px; z-index: 1000;
+    box-shadow: 0 8px 24px var(--shadow-color);
+}
+.burger-menu.show { display: block; }
+.burger-toggle {
+    padding: 10px 18px; font-size: 16px; color: var(--text-primary);
+    cursor: pointer; display: flex; align-items: center; justify-content: space-between;
+    transition: background 0.15s ease;
+}
+.burger-toggle:hover { background: var(--bg-tertiary); }
+.burger-toggle .check { color: var(--accent-primary); font-weight: 700; width: 22px; text-align: center; }
+.burger-toggle.disabled { opacity: 0.45; cursor: default; pointer-events: none; }
+.dropdown-item {
+    padding: 10px 18px; font-size: 16px; color: var(--text-primary);
+    cursor: pointer; transition: background 0.15s ease;
+}
+.dropdown-item:hover { background: var(--bg-tertiary); }
+.dropdown-sep { height: 1px; background: var(--border-color); margin: 5px 0; }
+
+/* ---- Chart Badges ---- */
+.chart-header-badges {
+    display: flex; gap: 10px; align-items: center; justify-content: center;
+    flex: 1; min-width: 0;
+}
+.badge-group { display: flex; gap: 8px; align-items: center; }
+.badge-separator {
+    width: 1px; height: 24px; background: var(--border-color); margin: 0 6px;
+}
+.chart-badge {
+    width: 34px; height: 34px; border-radius: 50%;
+    background: var(--bg-secondary); border: 2px solid var(--border-color);
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer; transition: all 0.2s ease;
+    box-shadow: 0 2px 8px var(--shadow-color); font-size: 14px;
+    color: var(--text-secondary);
+}
+.chart-badge:hover {
+    background: var(--accent-secondary); border-color: var(--accent-primary);
+    transform: scale(1.1);
+}
+.chart-badge.active {
+    background: var(--accent-primary); border-color: var(--accent-primary); color: white;
+}
+.chart-badge.disabled {
+    opacity: 0.35; cursor: default; pointer-events: none; transform: none;
+}
+.chart-badge-index {
+    min-width: 48px; width: auto; padding: 0 9px; border-radius: 999px;
+    font-size: 11px; font-weight: 700; user-select: none;
+}
+.chart-badge-mode {
+    min-width: 86px; width: auto; padding: 0 12px; border-radius: 999px;
+    font-size: 11px; font-weight: 700; user-select: none; white-space: nowrap;
+}
+.chart-badge svg { width: 18px; height: 18px; fill: currentColor; display: block; }
+
+/* ---- Status Bar ---- */
+.status-bar {
+    background: var(--bg-secondary); padding: 4px 20px;
+    border-top: 1px solid var(--border-color);
+    display: flex; justify-content: space-between; align-items: center; flex-shrink: 0;
+}
+.status-left { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-secondary); }
+.status-indicator {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--status-indicator); animation: pulse 2s infinite;
+}
+.status-indicator.error { background: var(--error-color); animation: none; }
+.status-indicator.processing { background: var(--warning-color); animation: pulse 1s infinite; }
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+
+/* ---- Toast Container ---- */
+.toast-container {
+    position: fixed; top: 20px; right: 20px; z-index: 200;
+    display: flex; flex-direction: column; gap: 12px;
+}
+.toast {
+    background: var(--bg-secondary); border-radius: 14px; padding: 16px 20px;
+    border: 1px solid var(--border-color); box-shadow: 0 8px 32px rgba(0,0,0,0.25);
+    display: flex; align-items: center; gap: 14px; min-width: 300px; max-width: 420px;
+    animation: toastSlideIn 0.3s ease;
+}
+.toast-success { border-left: 4px solid var(--status-indicator); }
+.toast-error { border-left: 4px solid var(--error-color); }
+.toast-warning { border-left: 4px solid var(--warning-color); }
+.toast-info { border-left: 4px solid var(--accent-primary); }
+.toast-icon {
+    width: 40px; height: 40px; border-radius: 50%; display: flex;
+    align-items: center; justify-content: center; font-size: 22px; flex-shrink: 0;
+}
+.toast-success .toast-icon { background: rgba(16, 185, 129, 0.15); }
+.toast-error .toast-icon { background: rgba(239, 68, 68, 0.15); }
+.toast-warning .toast-icon { background: rgba(245, 158, 11, 0.15); }
+.toast-info .toast-icon { background: rgba(66, 165, 245, 0.15); }
+.toast-content { flex: 1; }
+.toast-title { font-weight: 600; font-size: 15px; margin-bottom: 2px; }
+.toast-message { font-size: 13px; color: var(--text-secondary); }
+.toast-close {
+    background: none; border: none; color: var(--text-tertiary); cursor: pointer;
+    font-size: 18px; padding: 4px; line-height: 1;
+}
+.toast-close:hover { color: var(--text-primary); }
+@keyframes toastSlideIn {
+    from { transform: translateX(100%); opacity: 0; }
+    to { transform: translateX(0); opacity: 1; }
+}
+@keyframes toastSlideOut {
+    from { transform: translateX(0); opacity: 1; }
+    to { transform: translateX(100%); opacity: 0; }
+}
+
+/* ---- Modal Overlay ---- */
+.modal-overlay {
+    position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+    background: rgba(0,0,0,0.4); display: flex; align-items: center; justify-content: center;
+    z-index: 100;
+}
+.modal {
+    background: var(--bg-secondary); border-radius: 18px; padding: 24px;
+    border: 1px solid var(--border-color); box-shadow: 0 8px 32px rgba(0,0,0,0.2);
+    min-width: 380px; max-width: 540px;
+}
+.modal-title { font-size: 18px; font-weight: 600; margin-bottom: 16px; }
+.modal-btns { display: flex; gap: 10px; justify-content: flex-end; margin-top: 18px; }
+
+/* ---- Form ---- */
+.form-group { margin-bottom: 8px; }
+.form-label { font-size: 14px; font-weight: 500; color: var(--text-secondary); margin-bottom: 4px; display: block; }
+.form-input {
+    width: 100%; background: var(--bg-secondary); border: 1px solid var(--border-color);
+    border-radius: 8px; padding: 8px 12px; font-size: 16px; color: var(--text-primary);
+    transition: all 0.2s ease; font-family: 'SF Mono', 'Consolas', 'Monaco', monospace;
+}
+.form-input:focus { outline: none; border-color: var(--accent-primary); box-shadow: 0 0 0 2px rgba(66,165,245,0.15); }
+
+/* ---- Help Modal Pagination ---- */
+.help-page { display: none; }
+.help-page.active { display: block; }
+.help-dots { display: flex; gap: 8px; justify-content: center; margin: 16px 0 8px; }
+.help-dot {
+    width: 10px; height: 10px; border-radius: 50%;
+    background: var(--border-color); cursor: pointer;
+    transition: all 0.2s ease;
+}
+.help-dot.active { background: var(--accent-primary); width: 28px; border-radius: 5px; }
+
+/* ---- Spinner ---- */
+.spinner {
+    width: 40px; height: 40px;
+    border: 4px solid var(--border-color);
+    border-top-color: var(--accent-primary);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ---- Processing Overlay ---- */
+.processing-overlay {
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    background: rgba(var(--bg-primary-rgb, 232,235,237), 0.85);
+    backdrop-filter: blur(4px);
+    display: none; flex-direction: column;
+    align-items: center; justify-content: center;
+    z-index: 20; border-radius: 12px; gap: 14px;
+}
+.processing-overlay.active { display: flex; }
+.processing-label {
+    font-size: 15px; font-weight: 600; color: var(--accent-primary);
+    letter-spacing: 0.5px;
+}
+.processing-dots::after {
+    content: ''; animation: dots 1.5s steps(4, end) infinite;
+}
+@keyframes dots {
+    0% { content: ''; }
+    25% { content: '.'; }
+    50% { content: '..'; }
+    75% { content: '...'; }
+}
+</style>
+</head>
+<body>
+
+<!-- Toast container -->
+<div class="toast-container" id="toast-container"></div>
+
+<!-- MAIN -->
+<div class="main-content">
+
+    <!-- LEFT PANEL -->
+    <div class="controls-panel" id="controls-panel">
+
+        <!-- Action Buttons -->
+        <div class="section">
+            <div class="section-title">Actions</div>
+            <div class="btn-row-3">
+                <button class="btn-primary btn-sm" id="btn-load" onclick="sendAction('load_data')">Load Data</button>
+                <button class="btn-primary btn-sm" id="btn-apply" onclick="applyClean()" disabled>Apply</button>
+                <button class="btn-secondary btn-sm" id="btn-export" onclick="sendAction('export')" disabled>Export</button>
+            </div>
+            <button class="btn-secondary btn-sm" id="btn-import-mask" onclick="sendAction('import_mask')" style="width:100%;margin-top:6px;display:none;">Import Mask</button>
+        </div>
+
+        <!-- All controls below hidden until data loaded -->
+        <div id="postLoadControls" style="display:none;">
+
+        <!-- Drawing Tools -->
+        <div class="section">
+            <div class="section-title">Drawing Tools</div>
+            <div class="tool-selector">
+                <button class="tool-btn" id="tool-none" onclick="setDrawTool('none')" title="No tool (pan)">
+                    <svg viewBox="0 0 24 24" width="18" height="18"><path d="M13.64 4.35l5.66 5.66-1.41 1.42L12.22 5.76l1.42-1.41zM3 17.25V21h3.75L17.81 9.93l-3.75-3.75L3 17.25zM5.92 19H5v-.92l9.06-9.06.92.92L5.92 19z" fill="currentColor"/></svg>
+                </button>
+                <button class="tool-btn active" id="tool-brush" onclick="setDrawTool('freehand')" title="Freehand brush (B)">
+                    <svg viewBox="0 0 24 24" width="18" height="18"><path d="M7 14c-1.66 0-3 1.34-3 3 0 1.31-1.16 2-2 2 .92 1.22 2.49 2 4 2 2.21 0 4-1.79 4-4 0-1.66-1.34-3-3-3zm13.71-9.37l-1.34-1.34a.996.996 0 00-1.41 0L9 12.25 11.75 15l8.96-8.96a.996.996 0 000-1.41z" fill="currentColor"/></svg>
+                </button>
+                <button class="tool-btn" id="tool-line" onclick="setDrawTool('line')" title="Straight line (L) - drag to place">
+                    <svg viewBox="0 0 24 24" width="18" height="18"><path d="M19.77 4.93l-.71-.71a.996.996 0 00-1.41 0L4.22 17.65a.996.996 0 000 1.41l.71.71c.39.39 1.02.39 1.41 0L19.77 6.34a.996.996 0 000-1.41z" fill="currentColor"/></svg>
+                </button>
+                <button class="tool-btn" id="tool-zeros" onclick="setDrawTool('zeros')" title="Insert zeros (Z) - paint regions to set to zero" style="font-weight:700;font-size:13px;">
+                    0's
+                </button>
+                <button class="tool-btn" id="tool-detect" onclick="autoDetectFlow()" title="Load wavelength axes and auto-detect scattering" style="font-weight:700;font-size:12px;">
+                    Axes
+                </button>
+            </div>
+            <div class="param-box" id="brushSizeBox" style="display:none;">
+                <div class="control-row">
+                    <label id="brushSizeLabel">Brush size</label>
+                    <input type="range" id="brushSizeSlider" min="1" max="30" value="3" oninput="onBrushSizeChange(this.value)">
+                    <span class="slider-val" id="brushSizeVal">3</span>
+                </div>
+            </div>
+            <div class="btn-row" style="margin-top:8px;">
+                <button class="btn-secondary btn-sm" onclick="undoLastStroke()" id="btn-undo" disabled>Undo</button>
+                <button class="btn-secondary btn-sm" onclick="clearAllStrokes()" id="btn-clear-strokes" disabled>Clear All</button>
+            </div>
+            <div class="data-info-row" style="margin-top:8px;">
+                <span class="data-info-label">Strokes</span>
+                <span class="data-info-value" id="info-strokes">0</span>
+            </div>
+            <div id="axesInfoRows" style="display:none;">
+                <div class="data-info-row">
+                    <span class="data-info-label">Em axis</span>
+                    <span class="data-info-value" id="info-em-axis">not loaded</span>
+                </div>
+                <div class="data-info-row">
+                    <span class="data-info-label">Ex axis</span>
+                    <span class="data-info-value" id="info-ex-axis">not loaded</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="divider"></div>
+
+        <!-- Cleaning Method -->
+        <div class="section">
+            <div class="section-title">Cleaning Method</div>
+            <div class="param-box">
+                <div class="control-row">
+                    <label for="methodSelect">Method</label>
+                    <select class="iter-select" id="methodSelect" onchange="onMethodChange()">
+                        <option value="replace_nan">Replace with NaN</option>
+                        <option value="interp">Interpolation (pchip)</option>
+                        <option value="svd_unfold">SVD Imputation</option>
+                        <option value="parafac">PARAFAC-ALS</option>
+                        <option value="oals">O-ALS</option>
+                        <option value="mcr_als">MCR-ALS</option>
+                    </select>
+                </div>
+            </div>
+        </div>
+
+        <!-- Imputation Parameters -->
+        <div class="section" id="paramSVDComponents">
+            <div class="section-title">Imputation Parameters</div>
+            <div class="param-box">
+                <div class="control-row">
+                    <label for="svdComponents">Components</label>
+                    <input type="number" class="iter-select" id="svdComponents" value="3" min="1" step="1" style="width:60px;">
+                    <button class="btn-secondary btn-sm" id="btn-estimate" onclick="estimateComponents()" style="font-size:12px;padding:5px 10px;">Estimate</button>
+                </div>
+                <div class="control-row">
+                    <label for="maxIter">Max Iterations</label>
+                    <input type="number" class="iter-select" id="maxIter" value="500" min="1" step="1" style="width:80px;">
+                </div>
+                <div class="control-row">
+                    <label for="convTol">Tolerance</label>
+                    <input type="text" class="iter-select" id="convTol" value="1e-10" style="width:80px;">
+                </div>
+                <div class="control-row" style="margin-top:4px;">
+                    <label for="showConvPlot">Convergence plot</label>
+                    <input type="checkbox" id="showConvPlot" style="width:18px;height:18px;cursor:pointer;">
+                </div>
+                <div class="control-row param-hidden" id="paramNRuns">
+                    <label for="nRuns">Runs</label>
+                    <input type="number" class="iter-select" id="nRuns" value="3" min="1" step="1" style="width:80px;">
+                </div>
+            </div>
+        </div>
+
+        <!-- Interpolation Parameters (visible only for interp method) -->
+        <div class="section param-hidden" id="paramInterp">
+            <div class="section-title">Interpolation Parameters</div>
+            <div class="param-box">
+                <div class="control-row">
+                    <label for="interpDirection">Direction</label>
+                    <select class="iter-select" id="interpDirection">
+                        <option value="emission" selected>Emission</option>
+                        <option value="excitation">Excitation</option>
+                        <option value="both">Both (mean)</option>
+                    </select>
+                </div>
+                <div class="control-row">
+                    <label for="interpNeighbors">Neighbors</label>
+                    <input type="number" class="iter-select" id="interpNeighbors" value="8" min="2" step="2" style="width:80px;">
+                </div>
+                <div class="control-row">
+                    <label for="interpDegree">Degree</label>
+                    <select class="iter-select" id="interpDegree">
+                        <option value="1">1 (linear)</option>
+                        <option value="2">2 (quadratic)</option>
+                        <option value="3" selected>3 (cubic / pchip)</option>
+                        <option value="spline">Spline</option>
+                    </select>
+                </div>
+            </div>
+        </div>
+
+        <!-- Data Info -->
+        <div class="section" id="data-info-section">
+            <div class="section-title">Data Info</div>
+            <div class="data-info-row">
+                <span class="data-info-label">Shape</span>
+                <span class="data-info-value" id="info-shape">--</span>
+            </div>
+            <div class="data-info-row">
+                <span class="data-info-label">Mode</span>
+                <span class="data-info-value" id="info-mode">--</span>
+            </div>
+        </div>
+
+        </div><!-- /postLoadControls -->
+
+    </div>
+
+    <!-- RESIZE HANDLE -->
+    <div class="resize-handle" id="resize-handle"></div>
+
+    <!-- RIGHT PANEL -->
+    <div class="charts-panel" id="charts-panel">
+
+        <!-- Original EEM -->
+        <div class="chart-container">
+            <div class="chart-header">
+                <span class="chart-title">Original EEM</span>
+                <span class="chart-subtitle" id="original-map-title"></span>
+                <div class="chart-header-badges">
+                    <div style="flex:1;"></div>
+                    <div class="chart-badge chart-badge-mode disabled" id="badge-view-mode" onclick="toggleMeanView()" title="Switch to per-sample view">
+                        <span id="view-mode-label">Per Sample</span>
+                    </div>
+                    <div class="badge-group">
+                        <div class="chart-badge disabled" id="badge-prev-sample" onclick="stepSample(-1)" title="Previous sample">
+                            <svg viewBox="0 0 24 24"><path d="M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>
+                        </div>
+                        <div class="chart-badge chart-badge-index disabled" id="badge-sample-index" onclick="editSampleIndex()" title="Current sample">
+                            <span id="sample-index-label">1/1</span>
+                            <input id="sample-index-input" type="text" inputmode="numeric" style="display:none;width:44px;border:0;background:transparent;color:inherit;text-align:center;font:inherit;outline:none;" onclick="event.stopPropagation()" onkeydown="handleSampleIndexKey(event)" onblur="commitSampleIndex()">
+                        </div>
+                        <div class="chart-badge disabled" id="badge-next-sample" onclick="stepSample(1)" title="Next sample">
+                            <svg viewBox="0 0 24 24"><path d="M8.59 16.59 10 18l6-6-6-6-1.41 1.41L13.17 12z"/></svg>
+                        </div>
+                    </div>
+                    <div class="badge-separator"></div>
+                    <div class="badge-group">
+                        <div class="chart-badge" onclick="resetZoomEEM('original')" title="Reset view">
+                            <svg viewBox="0 0 24 24"><path d="M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z"/></svg>
+                        </div>
+                    </div>
+                    <!-- Burger menu -->
+                    <div class="dropdown" style="position:relative;flex-shrink:0;">
+                        <div class="chart-badge" id="burger-btn" onclick="toggleBurgerMenu()" title="More options">
+                            <svg viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
+                        </div>
+                        <div class="burger-menu" id="burger-menu">
+                            <div class="burger-toggle" onclick="toggleDarkMode()">
+                                <span>Dark mode</span><span class="check" id="chk-darkMode"></span>
+                            </div>
+                            <div class="dropdown-sep"></div>
+                            <div class="dropdown-item" onclick="showHelp(); closeBurger();">Help</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="chart-wrapper" id="original-wrapper">
+                <canvas id="original-canvas" style="display:none;"></canvas>
+                <canvas class="draw-overlay" id="draw-overlay"></canvas>
+                <div class="colorbar-wrap" id="cb-wrap-1" style="display:none;">
+                    <span class="cb-label" id="cbMax1">1.00</span>
+                    <canvas id="colorbar-canvas" width="20" height="200"></canvas>
+                    <span class="cb-label" id="cbMin1">0.00</span>
+                </div>
+                <div class="chart-empty" id="original-empty">
+                    <div class="chart-empty-icon">&#128200;</div>
+                    <div>Load EEM data to begin</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Cleaned EEM -->
+        <div class="chart-container">
+            <div class="chart-header">
+                <span class="chart-title">Cleaned EEM</span>
+                <span class="chart-subtitle" id="cleaned-map-title"></span>
+                <div class="chart-header-right">
+                    <div class="badge-group">
+                        <div class="chart-badge" onclick="resetZoomEEM('cleaned')" title="Reset view">
+                            <svg viewBox="0 0 24 24"><path d="M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z"/></svg>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="chart-wrapper" id="cleaned-wrapper" style="position:relative;">
+                <canvas id="cleaned-canvas" style="display:none;"></canvas>
+                <div class="colorbar-wrap" id="cb-wrap-2" style="display:none;">
+                    <span class="cb-label" id="cbMax2">1.00</span>
+                    <canvas id="colorbar-canvas-2" width="20" height="200"></canvas>
+                    <span class="cb-label" id="cbMin2">0.00</span>
+                </div>
+                <div class="chart-empty" id="cleaned-empty">
+                    <div class="chart-empty-icon">&#9989;</div>
+                    <div>Apply cleaning to view result</div>
+                </div>
+                <div class="processing-overlay" id="processing-overlay">
+                    <div class="spinner"></div>
+                    <div class="processing-label">Applying<span class="processing-dots"></span></div>
+                </div>
+            </div>
+        </div>
+
+    </div>
+</div>
+
+<!-- VARIABLE SELECTOR MODAL -->
+<div class="modal-overlay" id="varSelectOverlay" style="display:none;">
+    <div class="modal-box">
+        <div class="modal-title">Select workspace variable</div>
+        <div class="modal-list" id="varSelectList"></div>
+        <button class="btn-secondary btn-sm" style="width:100%;margin-top:8px;" onclick="closeVarSelect()">Cancel</button>
+    </div>
+</div>
+
+<!-- EXPORT DIALOG -->
+<div class="modal-overlay" id="exportOverlay" style="display:none;">
+    <div class="modal-box">
+        <div class="modal-title">Export to workspace</div>
+        <div style="margin-bottom:12px;">
+            <label style="font-size:13px;color:var(--text-secondary);display:block;margin-bottom:6px;">Cleaned data variable:</label>
+            <input type="text" id="exportVarName" value="cleanedEEM" class="iter-select" style="font-size:14px;"
+                   onkeydown="if(event.key==='Enter')doExport();">
+        </div>
+        <div style="margin-bottom:12px;">
+            <label style="font-size:13px;color:var(--text-secondary);display:block;margin-bottom:6px;">Mask variable (logical + strokes in _info):</label>
+            <input type="text" id="exportMaskName" value="mask" class="iter-select" style="font-size:14px;"
+                   onkeydown="if(event.key==='Enter')doExport();">
+        </div>
+        <div class="btn-row">
+            <button class="btn-secondary btn-sm" onclick="closeExportDialog()">Cancel</button>
+            <button class="btn-primary btn-sm" onclick="doExport()">Export</button>
+        </div>
+    </div>
+</div>
+
+<!-- STATUS BAR -->
+<div class="status-bar">
+    <div class="status-left">
+        <div class="status-indicator" id="status-indicator"></div>
+        <span id="status-message">Ready</span>
+    </div>
+    <span id="status-summary" style="font-size:12px;color:var(--text-tertiary);"></span>
+</div>
+
+<script>
+/* ====================================================================
+   STATE
+   ==================================================================== */
+var htmlComponent = null;
+var lastTimestamp = -1;
+
+/* Data */
+var eemOriginal = null;
+var eemCleaned = null;
+var eemNanMask = null;
+var originalNanMask = null;
+var numEm = 0;
+var numEx = 0;
+var isCube = false;
+var numSamples = 0;
+var currentSample = 1;
+var showMeanView = false;
+var dataLoaded = false;
+var currentScale = 1;
+var currentZoomR = 0;  /* row offset for zoom */
+var currentZoomC = 0;  /* col offset for zoom */
+
+/* Zoom / Pan state */
+var zoomOriginal = null;
+var zoomCleaned = null;
+var panState = null;
+
+/* Drawing tool state */
+var activeDrawTool = 'freehand';
+var brushSize = 3;    /* freehand brush radius */
+var lineWidth = 5;    /* line tool width */
+var brushRadius = 3;  /* active value used by drawing code */
+var isDrawing = false;
+var lastDrawPoint = null;
+var lineStart = null;
+var lineEnd = null;
+var selectedStrokeIdx = -1;
+
+/* Line drag state */
+var lineDrag = null;  // { mode: 'start'|'end'|'move', strokeIdx, origR0, origC0, origR1, origC1, anchorRow, anchorCol }
+
+/* Stroke storage */
+var strokes = [];
+var pendingMask = null;
+
+/* ====================================================================
+   THEME
+   ==================================================================== */
+function toggleDarkMode() {
+    document.body.classList.toggle('dark-mode');
+    var isDark = document.body.classList.contains('dark-mode');
+    localStorage.setItem('eemcleaner_darkMode', isDark);
+    var chk = document.getElementById('chk-darkMode');
+    if (chk) chk.textContent = isDark ? '\u2713' : '';
+    renderAll();
+}
+
+function restoreDarkMode() {
+    if (localStorage.getItem('eemcleaner_darkMode') === 'true') {
+        document.body.classList.add('dark-mode');
+    }
+    var chk = document.getElementById('chk-darkMode');
+    if (chk) chk.textContent = document.body.classList.contains('dark-mode') ? '\u2713' : '';
+}
+
+document.addEventListener('keydown', function(e) {
+    if (e.ctrlKey && (e.key === 'd' || e.key === 'D')) {
+        e.preventDefault();
+        toggleDarkMode();
+    }
+});
+
+/* ====================================================================
+   DRAWING SYSTEM
+   ==================================================================== */
+function setDrawTool(tool) {
+    activeDrawTool = tool;
+    document.querySelectorAll('.tool-btn').forEach(function(b) { b.classList.remove('active'); });
+    document.getElementById('tool-' + (tool === 'freehand' ? 'brush' : tool)).classList.add('active');
+    var sizeBox = document.getElementById('brushSizeBox');
+    var sizeLabel = document.getElementById('brushSizeLabel');
+    var slider = document.getElementById('brushSizeSlider');
+    var valSpan = document.getElementById('brushSizeVal');
+    if (tool === 'freehand' || tool === 'zeros') {
+        sizeBox.style.display = 'block';
+        sizeLabel.textContent = tool === 'zeros' ? 'Zero brush' : 'Brush size';
+        brushRadius = brushSize;
+        slider.value = brushSize;
+        valSpan.textContent = brushSize;
+    } else if (tool === 'line') {
+        sizeBox.style.display = 'block';
+        sizeLabel.textContent = 'Line width';
+        brushRadius = lineWidth;
+        slider.value = lineWidth;
+        valSpan.textContent = lineWidth;
+    } else {
+        sizeBox.style.display = 'none';
+    }
+    var wrapper = document.getElementById('original-wrapper');
+    if (tool === 'none') {
+        wrapper.classList.remove('drawing-active');
+    } else {
+        wrapper.classList.add('drawing-active');
+    }
+    lineStart = null;
+    lineEnd = null;
+    deselectStroke();
+    renderOverlay();
+}
+
+function onBrushSizeChange(val) {
+    var v = parseInt(val);
+    brushRadius = v;
+    document.getElementById('brushSizeVal').textContent = v;
+    /* Persist to the correct backing variable */
+    if (activeDrawTool === 'freehand') {
+        brushSize = v;
+    } else if (activeDrawTool === 'line') {
+        lineWidth = v;
+    }
+    /* Update selected line width in real time */
+    if (selectedStrokeIdx >= 0 && strokes[selectedStrokeIdx] && strokes[selectedStrokeIdx].type === 'line') {
+        var s = strokes[selectedStrokeIdx];
+        s.width = v;
+        s.pixels = computeLinePixels(s.r0, s.c0, s.r1, s.c1, v);
+        rebuildPendingMask();
+    }
+    renderOverlay();
+}
+
+/* ---- Pixel Algorithms ---- */
+function bresenham(r0, c0, r1, c1) {
+    var pts = [];
+    var dr = Math.abs(r1 - r0), dc = Math.abs(c1 - c0);
+    var sr = r0 < r1 ? 1 : -1, sc = c0 < c1 ? 1 : -1;
+    var err = dr - dc;
+    var r = r0, c = c0;
+    while (true) {
+        pts.push({row: r, col: c});
+        if (r === r1 && c === c1) break;
+        var e2 = 2 * err;
+        if (e2 > -dc) { err -= dc; r += sr; }
+        if (e2 < dr) { err += dr; c += sc; }
+    }
+    return pts;
+}
+
+function getCircleIndices(cr, cc, radius) {
+    var indices = [];
+    for (var dr = -radius; dr <= radius; dr++) {
+        for (var dc = -radius; dc <= radius; dc++) {
+            if (dr * dr + dc * dc <= radius * radius) {
+                var r = cr + dr, c = cc + dc;
+                if (r >= 0 && r < numEm && c >= 0 && c < numEx) {
+                    indices.push(r + c * numEm);
+                }
+            }
+        }
+    }
+    return indices;
+}
+
+function computeLinePixels(r0, c0, r1, c1, width) {
+    var pts = bresenham(r0, c0, r1, c1);
+    var radius = Math.max(0, Math.floor(width / 2));
+    var indexSet = {};
+    for (var p = 0; p < pts.length; p++) {
+        var ci = getCircleIndices(pts[p].row, pts[p].col, radius);
+        for (var i = 0; i < ci.length; i++) indexSet[ci[i]] = true;
+    }
+    return Object.keys(indexSet).map(Number);
+}
+
+function computePolylinePixels(points, width) {
+    var indexSet = {};
+    if (!points || points.length < 2) return [];
+    for (var p = 1; p < points.length; p++) {
+        var prev = points[p - 1];
+        var curr = points[p];
+        var pixels = computeLinePixels(prev.row, prev.col, curr.row, curr.col, width);
+        for (var i = 0; i < pixels.length; i++) indexSet[pixels[i]] = true;
+    }
+    return Object.keys(indexSet).map(Number);
+}
+
+/* ---- Stroke Management ---- */
+function addFreehandStroke(pixelIndices) {
+    if (pixelIndices.length === 0) return;
+    strokes.push({type: 'freehand', pixels: pixelIndices});
+    rebuildPendingMask();
+    updateStrokeInfo();
+    renderOverlay();
+}
+
+function addLineStroke(r0, c0, r1, c1, width) {
+    var pixels = computeLinePixels(r0, c0, r1, c1, width);
+    if (pixels.length === 0) return;
+    strokes.push({type: 'line', pixels: pixels, r0: r0, c0: c0, r1: r1, c1: c1, width: width});
+    rebuildPendingMask();
+    updateStrokeInfo();
+    renderOverlay();
+}
+
+function undoLastStroke() {
+    if (strokes.length === 0) return;
+    var wasZeros = strokes[strokes.length - 1].type === 'zeros';
+    strokes.pop();
+    deselectStroke();
+    rebuildPendingMask();
+    updateStrokeInfo();
+    if (wasZeros) { renderAll(); } else { renderOverlay(); }
+}
+
+function clearAllStrokes() {
+    strokes = [];
+    deselectStroke();
+    rebuildPendingMask();
+    updateStrokeInfo();
+    renderAll();
+}
+
+function deleteSelectedStroke() {
+    if (selectedStrokeIdx < 0 || selectedStrokeIdx >= strokes.length) return;
+    strokes.splice(selectedStrokeIdx, 1);
+    deselectStroke();
+    rebuildPendingMask();
+    updateStrokeInfo();
+    renderOverlay();
+}
+
+function deselectStroke() {
+    selectedStrokeIdx = -1;
+}
+
+function selectStroke(idx) {
+    if (idx < 0 || idx >= strokes.length) return;
+    selectedStrokeIdx = idx;
+    var s = strokes[idx];
+    /* Sync slider to selected line's width */
+    if (s.type === 'line') {
+        lineWidth = s.width;
+        brushRadius = s.width;
+        document.getElementById('brushSizeSlider').value = s.width;
+        document.getElementById('brushSizeVal').textContent = s.width;
+    }
+    renderOverlay();
+}
+
+var pendingZeros = null;
+function rebuildPendingMask() {
+    if (numEm === 0 || numEx === 0) { pendingMask = null; pendingZeros = null; return; }
+    pendingMask = new Uint8Array(numEm * numEx);
+    pendingZeros = new Uint8Array(numEm * numEx);
+    for (var i = 0; i < strokes.length; i++) {
+        var s = strokes[i];
+        var target = (s.type === 'zeros') ? pendingZeros : pendingMask;
+        for (var j = 0; j < s.pixels.length; j++) {
+            target[s.pixels[j]] = 1;
+        }
+    }
+}
+
+function updateStrokeInfo() {
+    document.getElementById('info-strokes').textContent = strokes.length;
+    document.getElementById('btn-undo').disabled = strokes.length === 0;
+    document.getElementById('btn-clear-strokes').disabled = strokes.length === 0;
+    document.getElementById('btn-apply').disabled = !dataLoaded;
+}
+
+/* ---- Mouse-to-Pixel ---- */
+function canvasToEEM(ignored, clientX, clientY) {
+    var canvas = document.getElementById('original-canvas');
+    var rect = canvas.getBoundingClientRect();
+    var mx = clientX - rect.left;
+    var my = clientY - rect.top;
+    var col = Math.floor(mx / currentScale + currentZoomC);
+    var row = Math.floor(my / currentScale + currentZoomR);
+    col = Math.max(0, Math.min(numEx - 1, col));
+    row = Math.max(0, Math.min(numEm - 1, row));
+    return {row: row, col: col};
+}
+
+/* ---- Drawing Overlay Rendering ---- */
+function getOverlayOffset() {
+    var origCanvas = document.getElementById('original-canvas');
+    var wrapper = document.getElementById('original-wrapper');
+    if (!origCanvas || !wrapper) return {x: 0, y: 0};
+    var wRect = wrapper.getBoundingClientRect();
+    var cRect = origCanvas.getBoundingClientRect();
+    return {x: cRect.left - wRect.left, y: cRect.top - wRect.top};
+}
+
+function renderOverlay() {
+    var overlay = document.getElementById('draw-overlay');
+    var origCanvas = document.getElementById('original-canvas');
+    var wrapper = document.getElementById('original-wrapper');
+    if (!overlay || !origCanvas || !wrapper || !dataLoaded) return;
+
+    var wRect = wrapper.getBoundingClientRect();
+    var ow = Math.round(wRect.width);
+    var oh = Math.round(wRect.height);
+    if (ow === 0 || oh === 0) return;
+
+    var dpr = window.devicePixelRatio || 1;
+    overlay.width = ow * dpr;
+    overlay.height = oh * dpr;
+
+    var ctx = overlay.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, ow, oh);
+
+    var off = getOverlayOffset();
+    var s = currentScale;
+    var zr = currentZoomR, zc = currentZoomC;
+
+    if (!pendingMask && !(activeDrawTool === 'line' && lineStart && lineEnd)) return;
+
+    /* Helper: data coords to overlay pixel coords */
+    function dx(col) { return off.x + (col - zc) * s; }
+    function dy(row) { return off.y + (row - zr) * s; }
+
+    /* Build selected pixel set for highlight */
+    var selectedSet = null;
+    if (selectedStrokeIdx >= 0 && strokes[selectedStrokeIdx]) {
+        selectedSet = {};
+        var sp = strokes[selectedStrokeIdx].pixels;
+        for (var si = 0; si < sp.length; si++) selectedSet[sp[si]] = true;
+    }
+
+    /* Draw mask pixels (red X) and zeros pixels (colormap shows through) */
+    if (pendingMask || pendingZeros) {
+        for (var row = 0; row < numEm; row++) {
+            for (var col = 0; col < numEx; col++) {
+                var mIdx = row + col * numEm;
+                var isMask = pendingMask && pendingMask[mIdx];
+                var isZero = pendingZeros && pendingZeros[mIdx];
+                if (!isMask && !isZero) continue;
+                var isSel = selectedSet && selectedSet[mIdx];
+                var px = dx(col), py = dy(row);
+                if (isZero) {
+                    /* Zeros are shown in the colormap itself (val=0), no overlay needed */
+                } else if (isMask) {
+                    /* NaN mask: red X cross */
+                    ctx.strokeStyle = isSel ? 'rgba(100,180,255,0.8)' : 'rgba(230,60,40,0.7)';
+                    ctx.lineWidth = Math.max(1, s * 0.2);
+                    ctx.beginPath();
+                    ctx.moveTo(px, py); ctx.lineTo(px + s, py + s);
+                    ctx.moveTo(px + s, py); ctx.lineTo(px, py + s);
+                    ctx.stroke();
+                }
+            }
+        }
+    }
+
+    /* Draw line preview (rubber band) */
+    if (activeDrawTool === 'line' && lineStart && lineEnd) {
+        var previewPx = computeLinePixels(lineStart.row, lineStart.col, lineEnd.row, lineEnd.col, brushRadius);
+        ctx.fillStyle = 'rgba(255,200,50,0.5)';
+        for (var li = 0; li < previewPx.length; li++) {
+            var mi = previewPx[li];
+            var pr = mi % numEm, pc = Math.floor(mi / numEm);
+            ctx.fillRect(dx(pc), dy(pr), s, s);
+        }
+    }
+
+    /* Draw endpoint handles for selected line */
+    if (selectedStrokeIdx >= 0 && strokes[selectedStrokeIdx] && strokes[selectedStrokeIdx].type === 'line') {
+        var sl = strokes[selectedStrokeIdx];
+        var handleR = Math.max(5, s * 1.5);
+        ctx.fillStyle = 'white';
+        ctx.strokeStyle = 'rgba(100,180,255,1)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(dx(sl.c0) + s/2, dy(sl.r0) + s/2, handleR, 0, 2 * Math.PI);
+        ctx.fill(); ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(dx(sl.c1) + s/2, dy(sl.r1) + s/2, handleR, 0, 2 * Math.PI);
+        ctx.fill(); ctx.stroke();
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(dx(sl.c0) + s/2, dy(sl.r0) + s/2);
+        ctx.lineTo(dx(sl.c1) + s/2, dy(sl.r1) + s/2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+    }
+}
+
+/* ---- Mouse Handlers ---- */
+function handleDrawMouseDown(e) {
+    if (!dataLoaded || activeDrawTool === 'none') return;
+    if (e.button !== 0) return;
+    e.preventDefault();
+
+    var canvas = document.getElementById('original-canvas');
+    var pt = canvasToEEM(canvas, e.clientX, e.clientY);
+
+    if (activeDrawTool === 'freehand' || activeDrawTool === 'zeros') {
+        isDrawing = true;
+        lastDrawPoint = pt;
+        currentFreehandPixels = [];
+        var ci = getCircleIndices(pt.row, pt.col, brushRadius);
+        for (var i = 0; i < ci.length; i++) currentFreehandPixels.push(ci[i]);
+        renderFreehandPreview();
+    } else if (activeDrawTool === 'line') {
+        /* Priority 1: drag endpoint of selected line */
+        var epHit = hitTestEndpoint(pt.row, pt.col, 5);
+        if (epHit) {
+            var s = strokes[epHit.strokeIdx];
+            lineDrag = {
+                mode: epHit.endpoint, strokeIdx: epHit.strokeIdx,
+                origR0: s.r0, origC0: s.c0, origR1: s.r1, origC1: s.c1
+            };
+            return;
+        }
+
+        /* Priority 2: drag body of selected line (move) */
+        if (selectedStrokeIdx >= 0) {
+            var selS = strokes[selectedStrokeIdx];
+            if (selS && selS.type === 'line') {
+                var bodyHit = hitTestLineStroke(pt.row, pt.col);
+                if (bodyHit === selectedStrokeIdx) {
+                    lineDrag = {
+                        mode: 'move', strokeIdx: selectedStrokeIdx,
+                        origR0: selS.r0, origC0: selS.c0, origR1: selS.r1, origC1: selS.c1,
+                        anchorRow: pt.row, anchorCol: pt.col
+                    };
+                    return;
+                }
+            }
+        }
+
+        /* Priority 3: select an existing line */
+        if (!lineStart) {
+            var hitIdx = hitTestLineStroke(pt.row, pt.col);
+            if (hitIdx >= 0) {
+                selectStroke(hitIdx);
+                return;
+            }
+            /* Start new line with click-drag placement */
+            lineStart = pt;
+            lineEnd = pt;
+            deselectStroke();
+            setStatus('processing', 'Drag to place line. Release to finish. Right-click or Esc to cancel.');
+            renderOverlay();
+        }
+    }
+}
+
+var currentFreehandPixels = [];
+
+function handleDrawMouseMove(e) {
+    if (!dataLoaded) return;
+    var canvas = document.getElementById('original-canvas');
+    var pt = canvasToEEM(canvas, e.clientX, e.clientY);
+
+    /* Line drag in progress */
+    if (lineDrag) {
+        var s = strokes[lineDrag.strokeIdx];
+        if (lineDrag.mode === 'start') {
+            s.r0 = pt.row; s.c0 = pt.col;
+        } else if (lineDrag.mode === 'end') {
+            s.r1 = pt.row; s.c1 = pt.col;
+        } else if (lineDrag.mode === 'move') {
+            var dr = pt.row - lineDrag.anchorRow;
+            var dc = pt.col - lineDrag.anchorCol;
+            s.r0 = Math.max(0, Math.min(numEm - 1, lineDrag.origR0 + dr));
+            s.c0 = Math.max(0, Math.min(numEx - 1, lineDrag.origC0 + dc));
+            s.r1 = Math.max(0, Math.min(numEm - 1, lineDrag.origR1 + dr));
+            s.c1 = Math.max(0, Math.min(numEx - 1, lineDrag.origC1 + dc));
+        }
+        s.pixels = computeLinePixels(s.r0, s.c0, s.r1, s.c1, s.width);
+        rebuildPendingMask();
+        renderOverlay();
+        return;
+    }
+
+    if ((activeDrawTool === 'freehand' || activeDrawTool === 'zeros') && isDrawing && lastDrawPoint) {
+        var linePts = bresenham(lastDrawPoint.row, lastDrawPoint.col, pt.row, pt.col);
+        for (var i = 0; i < linePts.length; i++) {
+            var ci = getCircleIndices(linePts[i].row, linePts[i].col, brushRadius);
+            for (var j = 0; j < ci.length; j++) currentFreehandPixels.push(ci[j]);
+        }
+        lastDrawPoint = pt;
+        renderFreehandPreview();
+    } else if (activeDrawTool === 'line' && lineStart) {
+        lineEnd = pt;
+        renderOverlay();
+    }
+}
+
+function handleDrawMouseUp(e) {
+    if (e.button !== 0) return;
+
+    /* Finalize line drag */
+    if (lineDrag) {
+        lineDrag = null;
+        rebuildPendingMask();
+        renderOverlay();
+        return;
+    }
+
+    if (activeDrawTool === 'line' && lineStart) {
+        var canvas = document.getElementById('original-canvas');
+        var pt = canvasToEEM(canvas, e.clientX, e.clientY);
+        lineEnd = pt;
+        if (lineStart.row !== lineEnd.row || lineStart.col !== lineEnd.col) {
+            addLineStroke(lineStart.row, lineStart.col, lineEnd.row, lineEnd.col, brushRadius);
+            setStatus('success', 'Line placed.');
+        } else {
+            renderOverlay();
+        }
+        lineStart = null;
+        lineEnd = null;
+        renderOverlay();
+        return;
+    }
+
+    if ((activeDrawTool === 'freehand' || activeDrawTool === 'zeros') && isDrawing) {
+        isDrawing = false;
+        var unique = {};
+        for (var i = 0; i < currentFreehandPixels.length; i++) unique[currentFreehandPixels[i]] = true;
+        var px = Object.keys(unique).map(Number);
+        if (activeDrawTool === 'zeros') {
+            if (px.length > 0) {
+                strokes.push({type: 'zeros', pixels: px});
+                rebuildPendingMask();
+                updateStrokeInfo();
+                renderAll();  /* re-render EEM to show zeros in colormap */
+            }
+        } else {
+            addFreehandStroke(px);
+        }
+        currentFreehandPixels = [];
+        lastDrawPoint = null;
+    }
+}
+
+function renderFreehandPreview() {
+    var overlay = document.getElementById('draw-overlay');
+    var wrapper = document.getElementById('original-wrapper');
+    if (!overlay || !wrapper || !dataLoaded) return;
+
+    var wRect = wrapper.getBoundingClientRect();
+    var ow = Math.round(wRect.width);
+    var oh = Math.round(wRect.height);
+    if (ow === 0) return;
+
+    var dpr = window.devicePixelRatio || 1;
+    overlay.width = ow * dpr;
+    overlay.height = oh * dpr;
+
+    var ctx = overlay.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, ow, oh);
+
+    var off = getOverlayOffset();
+    var s = currentScale;
+    var zr = currentZoomR, zc = currentZoomC;
+    function dx(col) { return off.x + (col - zc) * s; }
+    function dy(row) { return off.y + (row - zr) * s; }
+
+    /* Draw existing mask */
+    if (pendingMask) {
+        ctx.fillStyle = 'rgba(230,80,60,0.5)';
+        for (var row = 0; row < numEm; row++) {
+            for (var col = 0; col < numEx; col++) {
+                var mIdx = row + col * numEm;
+                if (!pendingMask[mIdx]) continue;
+                ctx.fillRect(dx(col), dy(row), s, s);
+            }
+        }
+    }
+
+    /* Draw current freehand in-progress */
+    var inProgress = {};
+    for (var fi = 0; fi < currentFreehandPixels.length; fi++) inProgress[currentFreehandPixels[fi]] = true;
+    ctx.fillStyle = 'rgba(255,140,50,0.6)';
+    var keys = Object.keys(inProgress);
+    for (var ki = 0; ki < keys.length; ki++) {
+        var mi = parseInt(keys[ki]);
+        var pr = mi % numEm, pc = Math.floor(mi / numEm);
+        ctx.fillRect(dx(pc), dy(pr), s, s);
+    }
+}
+
+function hitTestEndpoint(row, col, threshold) {
+    /* Returns {strokeIdx, endpoint: 'start'|'end'} or null */
+    if (selectedStrokeIdx < 0) return null;
+    var s = strokes[selectedStrokeIdx];
+    if (!s || s.type !== 'line') return null;
+    threshold = threshold || 4;
+    var d0 = Math.sqrt((row - s.r0)*(row - s.r0) + (col - s.c0)*(col - s.c0));
+    var d1 = Math.sqrt((row - s.r1)*(row - s.r1) + (col - s.c1)*(col - s.c1));
+    if (d0 <= threshold) return {strokeIdx: selectedStrokeIdx, endpoint: 'start'};
+    if (d1 <= threshold) return {strokeIdx: selectedStrokeIdx, endpoint: 'end'};
+    return null;
+}
+
+function hitTestLineStroke(row, col) {
+    for (var i = strokes.length - 1; i >= 0; i--) {
+        if (strokes[i].type !== 'line') continue;
+        var s = strokes[i];
+        /* Check distance from point to line segment */
+        var dx = s.c1 - s.c0, dy = s.r1 - s.r0;
+        var len2 = dx*dx + dy*dy;
+        var t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((col-s.c0)*dx+(row-s.r0)*dy)/len2));
+        var projC = s.c0 + t*dx, projR = s.r0 + t*dy;
+        var dist = Math.sqrt((col-projC)*(col-projC)+(row-projR)*(row-projR));
+        if (dist <= s.width / 2 + 3) return i;
+    }
+    return -1;
+}
+
+/* ====================================================================
+   BURGER MENU
+   ==================================================================== */
+function toggleBurgerMenu() {
+    var bm = document.getElementById('burger-menu');
+    var wasOpen = bm.classList.contains('show');
+    closeAllMenus();
+    if (!wasOpen) {
+        bm.classList.add('show');
+    }
+}
+
+function closeBurger() {
+    document.getElementById('burger-menu').classList.remove('show');
+}
+
+function closeAllMenus() {
+    var menus = document.querySelectorAll('.burger-menu');
+    for (var i = 0; i < menus.length; i++) menus[i].classList.remove('show');
+}
+
+document.addEventListener('click', function(e) {
+    if (!e.target.closest('#burger-btn') && !e.target.closest('.burger-menu')) {
+        closeAllMenus();
+    }
+});
+
+/* ====================================================================
+   METHOD OPTIONS & COMPONENT ESTIMATION
+   ==================================================================== */
+function updateMethodOptions() {
+    var sel = document.getElementById('methodSelect');
+    var opts = sel.options;
+    for (var i = 0; i < opts.length; i++) {
+        var v = opts[i].value;
+        if (v === 'parafac') {
+            opts[i].disabled = !isCube;
+        }
+    }
+    /* If current selection is disabled, reset to first enabled */
+    if (sel.options[sel.selectedIndex].disabled) {
+        for (var j = 0; j < opts.length; j++) {
+            if (!opts[j].disabled) { sel.selectedIndex = j; break; }
+        }
+    }
+    onMethodChange();
+}
+
+function onShowMaskVarList(d) {
+    var list = document.getElementById('varSelectList');
+    list.innerHTML = '';
+    var title = document.querySelector('#varSelectOverlay .modal-title');
+    title.textContent = 'Select mask variable (' + numEm + 'x' + numEx + ')';
+    var vars = d.variables || [];
+    for (var i = 0; i < vars.length; i++) {
+        var item = document.createElement('div');
+        item.className = 'modal-item';
+        item.innerHTML = '<span class="modal-item-name">' + vars[i].name + '</span>' +
+                         '<span class="modal-item-size">' + vars[i].size + '</span>';
+        item.dataset.varName = vars[i].name;
+        item.addEventListener('click', function() {
+            var name = this.dataset.varName;
+            closeVarSelect();
+            sendAction('load_mask_variable', { varName: name });
+        });
+        list.appendChild(item);
+    }
+    document.getElementById('varSelectOverlay').style.display = 'flex';
+}
+
+function onImportedMask(d) {
+    clearAllStrokes();
+    var restored = false;
+
+    /* Try restoring strokes from companion _info JSON */
+    if (d.maskInfo && typeof d.maskInfo === 'string') {
+        try {
+            var info = JSON.parse(d.maskInfo);
+            var strokeArr = info.strokes || [];
+            for (var i = 0; i < strokeArr.length; i++) {
+                var s = strokeArr[i];
+                if (s.type === 'line') {
+                    addLineStroke(s.r0, s.c0, s.r1, s.c1, s.width);
+                } else if (s.type === 'polyline') {
+                    var points = s.points || [];
+                    var width = s.width || 5;
+                    var pixels = s.pixels || computePolylinePixels(points, width);
+                    if (pixels.length > 0) {
+                        strokes.push({type: 'polyline', points: points, pixels: pixels, width: width});
+                    }
+                } else {
+                    var px = s.pixels || [];
+                    var stype = s.type || 'freehand';
+                    if (px.length > 0) strokes.push({type: stype, pixels: px});
+                }
+            }
+            if (strokes.length > 0) restored = true;
+        } catch(e) { /* JSON parse failed, fall through */ }
+    }
+
+    /* Fallback: use flat logical mask as single freehand stroke */
+    if (!restored && d.mask) {
+        var pixels = [];
+        for (var j = 0; j < d.mask.length; j++) {
+            if (d.mask[j]) pixels.push(j);
+        }
+        if (pixels.length > 0) {
+            strokes.push({type: 'freehand', pixels: pixels});
+        }
+    }
+
+    rebuildPendingMask();
+    updateStrokeInfo();
+    renderOverlay();
+
+    if (restored) {
+        showToast('success', 'Mask imported', strokes.length + ' stroke(s) restored.');
+    } else if (strokes.length > 0) {
+        showToast('success', 'Mask imported', 'Loaded as pixel mask (no stroke data).');
+    } else {
+        showToast('warning', 'Empty mask', 'No mask data found.');
+    }
+}
+
+function autoDetectFlow() {
+    if (!axesEmLoaded || !axesExLoaded) {
+        /* Need to load axes first */
+        sendAction('load_axes');
+    } else {
+        /* Axes already loaded, go straight to detection */
+        detectFromAxes();
+    }
+}
+
+function estimateComponents() {
+    if (!dataLoaded || strokes.length === 0 || !pendingMask) {
+        showToast('warning', 'Draw mask first', 'Draw scattering regions before estimating components.');
+        return;
+    }
+    var maskArr = [];
+    for (var i = 0; i < pendingMask.length; i++) maskArr.push(pendingMask[i]);
+    sendAction('estimate_components', { mask: maskArr });
+    showToast('info', 'Estimating...', 'Running multi-criteria analysis.');
+}
+
+/* ====================================================================
+   METHOD PARAMETER VISIBILITY
+   ==================================================================== */
+var lastMethod = '';
+function onMethodChange() {
+    var m = document.getElementById('methodSelect').value;
+    var needsComp = (m === 'svd_unfold' || m === 'parafac' || m === 'oals' || m === 'mcr_als');
+    toggle('paramSVDComponents', needsComp);
+    toggle('paramNRuns', m === 'oals');
+    toggle('paramInterp', m === 'interp');
+    /* Only reset iterations when the user actually switches method */
+    if (m !== lastMethod) {
+        var defaults = { svd_unfold: 500, parafac: 250, oals: 20, mcr_als: 200 };
+        if (defaults[m]) document.getElementById('maxIter').value = defaults[m];
+        lastMethod = m;
+    }
+}
+
+function toggle(id, show) {
+    var el = document.getElementById(id);
+    if (el) el.classList.toggle('param-hidden', !show);
+}
+
+onMethodChange();
+
+/* ====================================================================
+   COMMUNICATION: HTML -> MATLAB
+   ==================================================================== */
+function sendAction(action, extra) {
+    var payload = { action: action };
+    if (extra) {
+        for (var k in extra) {
+            if (extra.hasOwnProperty(k)) payload[k] = extra[k];
+        }
+    }
+    if (window.htmlComponent) {
+        window.htmlComponent.Data = payload;
+    }
+}
+
+function applyClean() {
+    if (!pendingMask || strokes.length === 0) {
+        showToast('warning', 'No mask', 'Draw on the EEM to define regions first.');
+        return;
+    }
+    var method = document.getElementById('methodSelect').value;
+    var params = {};
+    if (method === 'svd_unfold' || method === 'parafac' || method === 'oals' || method === 'mcr_als') {
+        params.svdComponents = parseInt(document.getElementById('svdComponents').value) || 3;
+        params.maxIter       = parseInt(document.getElementById('maxIter').value) || 100;
+        params.convTol       = parseFloat(document.getElementById('convTol').value) || 1e-8;
+        params.showConvPlot  = document.getElementById('showConvPlot').checked;
+    }
+    if (method === 'oals') {
+        params.nRuns = parseInt(document.getElementById('nRuns').value) || 5;
+    }
+    if (method === 'interp') {
+        params.interpNeighbors = parseInt(document.getElementById('interpNeighbors').value) || 8;
+        params.interpDegree    = document.getElementById('interpDegree').value;
+        params.interpDirection = document.getElementById('interpDirection').value;
+    }
+    setStatus('processing', 'Applying ' + method + '...');
+    document.getElementById('processing-overlay').classList.add('active');
+    document.getElementById('btn-apply').disabled = true;
+    /* Send mask + zeros as flat arrays of 0/1 */
+    var maskArr = [];
+    var zerosArr = [];
+    for (var i = 0; i < pendingMask.length; i++) maskArr.push(pendingMask[i]);
+    if (pendingZeros) {
+        for (var j = 0; j < pendingZeros.length; j++) zerosArr.push(pendingZeros[j]);
+    }
+    sendAction('apply_drawn_mask', { method: method, params: params, mask: maskArr, zeros: zerosArr });
+}
+
+/* ====================================================================
+   COMMUNICATION: MATLAB -> HTML  (polling + timestamp guard)
+   ==================================================================== */
+function setup(component) {
+    window.htmlComponent = component;
+    setInterval(function() {
+        var d = component.Data;
+        if (!d || !d.source || d.source !== 'matlab') return;
+        if (typeof d.timestamp === 'undefined') return;
+        if (d.timestamp <= lastTimestamp) return;
+        lastTimestamp = d.timestamp;
+        handlePayload(d);
+    }, 150);
+    setStatus('success', 'Interface ready');
+}
+
+function handlePayload(d) {
+    if (!d || !d.action) return;
+
+    switch (d.action) {
+        case 'eemData':
+            onEEMData(d);
+            break;
+        case 'showVarList':
+            onShowVarList(d);
+            break;
+        case 'showExportDialog':
+            showExportDialog();
+            break;
+        case 'showAxesVarList':
+            onShowAxesVarList(d);
+            break;
+        case 'proposedLines':
+            onProposedLines(d);
+            break;
+        case 'showMaskVarList':
+            onShowMaskVarList(d);
+            break;
+        case 'importedMask':
+            onImportedMask(d);
+            break;
+        case 'estimatedComponents':
+            document.getElementById('svdComponents').value = d.nComponents;
+            showToast('success', 'Components: ' + d.nComponents, d.detail || '');
+            break;
+        case 'status':
+            onStatus(d);
+            break;
+    }
+}
+
+function resetAxesState() {
+    axesEmLoaded = false;
+    axesExLoaded = false;
+    var rows = document.getElementById('axesInfoRows');
+    if (rows) rows.style.display = 'none';
+    var em = document.getElementById('info-em-axis');
+    if (em) em.textContent = 'not loaded';
+    var ex = document.getElementById('info-ex-axis');
+    if (ex) ex.textContent = 'not loaded';
+}
+
+function resetDatasetUiState() {
+    strokes = [];
+    pendingMask = null;
+    pendingZeros = null;
+    selectedStrokeIdx = -1;
+    lineStart = null;
+    lineEnd = null;
+    lineDrag = null;
+    isDrawing = false;
+    lastDrawPoint = null;
+    currentFreehandPixels = [];
+    resetAxesState();
+    updateStrokeInfo();
+}
+
+/* ---- EEM Data ---- */
+function scalarPayloadValue(v) {
+    return Array.isArray(v) ? v[0] : v;
+}
+
+function payloadNumber(v, fallback) {
+    var n = Number(scalarPayloadValue(v));
+    return isFinite(n) ? n : fallback;
+}
+
+function payloadBool(v) {
+    v = scalarPayloadValue(v);
+    return v === true || v === 1 || v === '1' || v === 'true';
+}
+
+function onEEMData(d) {
+    numEm = payloadNumber(d.numEm, 0);
+    numEx = payloadNumber(d.numEx, 0);
+    isCube = payloadBool(d.isCube);
+    numSamples = payloadNumber(d.numSamples, 1) || 1;
+    currentSample = payloadNumber(d.currentSample, 1) || 1;
+    showMeanView = payloadBool(d.showMean);
+    if (currentSample < 1) currentSample = 1;
+    if (currentSample > numSamples) currentSample = numSamples;
+
+    if (d.resetOriginal) {
+        resetDatasetUiState();
+    }
+
+    var flat = d.data;
+    eemCleaned = new Float64Array(flat.length || 0);
+    for (var i = 0; i < flat.length; i++) eemCleaned[i] = flat[i];
+
+    eemNanMask = [];
+    if (d.nanMask) {
+        for (var j = 0; j < d.nanMask.length; j++) {
+            eemNanMask.push(!!d.nanMask[j]);
+        }
+    }
+
+    var flatOriginal = d.originalData || d.data;
+    eemOriginal = new Float64Array(flatOriginal.length || 0);
+    for (var k = 0; k < flatOriginal.length; k++) eemOriginal[k] = flatOriginal[k];
+
+    originalNanMask = [];
+    if (d.originalNanMask) {
+        for (var m = 0; m < d.originalNanMask.length; m++) {
+            originalNanMask.push(!!d.originalNanMask[m]);
+        }
+    } else {
+        for (var n = 0; n < eemOriginal.length; n++) {
+            originalNanMask.push(eemNanMask ? !!eemNanMask[n] : false);
+        }
+    }
+
+    dataLoaded = true;
+    document.getElementById('original-empty').style.display = 'none';
+    document.getElementById('cleaned-empty').style.display = 'none';
+    document.getElementById('cb-wrap-1').style.display = 'flex';
+    document.getElementById('cb-wrap-2').style.display = 'flex';
+    document.getElementById('btn-apply').disabled = false;
+    document.getElementById('btn-export').disabled = false;
+    document.getElementById('processing-overlay').classList.remove('active');
+    document.getElementById('postLoadControls').style.display = 'block';
+    document.getElementById('btn-import-mask').style.display = 'block';
+    updateMethodOptions();
+
+    /* Update info */
+    document.getElementById('info-shape').textContent = numEm + ' x ' + numEx;
+    document.getElementById('info-mode').textContent = isCube ? '3-D (' + numSamples + ' samples)' : '2-D';
+    updateSampleNav();
+
+    zoomOriginal = null;
+    zoomCleaned = null;
+    renderAll();
+    if (d.resetOriginal) {
+        showToast('success', 'Data Loaded', numEm + ' x ' + numEx + (isCube ? ' (' + numSamples + ' samples)' : ''));
+        if (isCube && showMeanView) setStatus('success', 'Mean EEM');
+    } else if (isCube && numSamples > 1) {
+        setStatus('success', showMeanView ? 'Mean EEM' : ('Sample ' + currentSample + '/' + numSamples));
+    }
+}
+
+function updateSampleNav() {
+    var prev = document.getElementById('badge-prev-sample');
+    var index = document.getElementById('badge-sample-index');
+    var next = document.getElementById('badge-next-sample');
+    var label = document.getElementById('sample-index-label');
+    var input = document.getElementById('sample-index-input');
+    if (!prev || !index || !next || !label || !input) return;
+
+    var total = numSamples || 1;
+    var hasSampleNav = dataLoaded && isCube && total > 1;
+    if (currentSample < 1) currentSample = 1;
+    if (currentSample > total) currentSample = total;
+
+    label.textContent = currentSample + '/' + total;
+    input.value = currentSample;
+    input.style.display = 'none';
+    label.style.display = 'inline';
+
+    prev.classList.toggle('disabled', !hasSampleNav || showMeanView || currentSample <= 1);
+    index.classList.toggle('disabled', !hasSampleNav || showMeanView);
+    index.classList.toggle('active', false);
+    next.classList.toggle('disabled', !hasSampleNav || showMeanView || currentSample >= total);
+    updateViewModeToggle();
+    updateOriginalMapTitle();
+}
+
+function stepSample(dir) {
+    if (!dataLoaded || !isCube || numSamples <= 1) return;
+    var target = showMeanView ? (dir > 0 ? 1 : numSamples) : (currentSample + dir);
+    target = Math.max(1, Math.min(numSamples, target));
+    if (!showMeanView && target === currentSample) return;
+    currentSample = target;
+    showMeanView = false;
+    updateSampleNav();
+    setStatus('processing', 'Loading sample ' + target + '/' + numSamples + '...');
+    sendAction('set_sample', { sampleIndex: target });
+}
+
+function updateViewModeToggle() {
+    var toggle = document.getElementById('badge-view-mode');
+    var label = document.getElementById('view-mode-label');
+    var available = dataLoaded && isCube && numSamples > 1;
+    if (toggle) {
+        toggle.classList.toggle('disabled', !available);
+        toggle.classList.toggle('active', available && !showMeanView);
+        toggle.title = showMeanView ? 'Switch to per-sample view' : 'Return to mean EEM view';
+    }
+    if (label) {
+        label.textContent = 'Per Sample';
+    }
+}
+
+function updateOriginalMapTitle() {
+    var titles = [
+        document.getElementById('original-map-title'),
+        document.getElementById('cleaned-map-title')
+    ];
+    var text;
+    if (!dataLoaded) {
+        text = '';
+    } else if (isCube && showMeanView) {
+        text = 'Mean excitation - emission matrix';
+    } else if (isCube) {
+        text = 'Sample ' + currentSample;
+    } else {
+        text = 'Single excitation - emission matrix';
+    }
+    for (var i = 0; i < titles.length; i++) {
+        if (titles[i]) titles[i].textContent = text;
+    }
+}
+
+function toggleMeanView() {
+    if (!dataLoaded || !isCube || numSamples <= 1) return;
+    if (showMeanView) {
+        showMeanView = false;
+        updateSampleNav();
+        setStatus('processing', 'Loading sample ' + currentSample + '/' + numSamples + '...');
+        sendAction('set_sample', { sampleIndex: currentSample });
+    } else {
+        showMeanView = true;
+        updateSampleNav();
+        setStatus('processing', 'Loading mean EEM...');
+        sendAction('set_mean');
+    }
+}
+
+function editSampleIndex() {
+    if (!dataLoaded || !isCube || numSamples <= 1 || showMeanView) return;
+    var label = document.getElementById('sample-index-label');
+    var input = document.getElementById('sample-index-input');
+    if (!label || !input) return;
+    label.style.display = 'none';
+    input.style.display = 'block';
+    input.value = currentSample;
+    input.focus();
+    input.select();
+}
+
+function handleSampleIndexKey(e) {
+    if (e.key === 'Enter') {
+        e.preventDefault();
+        commitSampleIndex();
+    } else if (e.key === 'Escape') {
+        e.preventDefault();
+        updateSampleNav();
+    }
+}
+
+function commitSampleIndex() {
+    if (!dataLoaded || !isCube || numSamples <= 1) {
+        updateSampleNav();
+        return;
+    }
+    var input = document.getElementById('sample-index-input');
+    var value = input ? parseInt(input.value, 10) : currentSample;
+    if (!isFinite(value)) value = currentSample;
+    value = Math.max(1, Math.min(numSamples, value));
+    if (showMeanView || value !== currentSample) {
+        currentSample = value;
+        showMeanView = false;
+        updateSampleNav();
+        setStatus('processing', 'Loading sample ' + value + '/' + numSamples + '...');
+        sendAction('set_sample', { sampleIndex: value });
+    } else {
+        updateSampleNav();
+    }
+}
+
+/* ---- Variable Selector ---- */
+function onShowVarList(d) {
+    var list = document.getElementById('varSelectList');
+    list.innerHTML = '';
+    var vars = d.variables || [];
+    for (var i = 0; i < vars.length; i++) {
+        var item = document.createElement('div');
+        item.className = 'modal-item';
+        item.innerHTML = '<span class="modal-item-name">' + vars[i].name + '</span>' +
+                         '<span class="modal-item-size">' + vars[i].size + '</span>';
+        item.dataset.varName = vars[i].name;
+        item.addEventListener('click', function() {
+            var name = this.dataset.varName;
+            closeVarSelect();
+            sendAction('load_variable', { varName: name });
+        });
+        list.appendChild(item);
+    }
+    document.getElementById('varSelectOverlay').style.display = 'flex';
+}
+
+function closeVarSelect() {
+    document.getElementById('varSelectOverlay').style.display = 'none';
+}
+
+function showExportDialog() {
+    document.getElementById('exportOverlay').style.display = 'flex';
+    var inp = document.getElementById('exportVarName');
+    inp.select();
+    inp.focus();
+}
+
+function closeExportDialog() {
+    document.getElementById('exportOverlay').style.display = 'none';
+}
+
+function doExport() {
+    var name = document.getElementById('exportVarName').value.trim();
+    var maskName = document.getElementById('exportMaskName').value.trim();
+    if (!name) return;
+    closeExportDialog();
+    /* Build single JSON with mask + strokes + dimensions */
+    var strokeData = [];
+    for (var i = 0; i < strokes.length; i++) {
+        var s = strokes[i];
+        if (s.type === 'line') {
+            strokeData.push({type: 'line', r0: s.r0, c0: s.c0, r1: s.r1, c1: s.c1, width: s.width});
+        } else if (s.type === 'polyline') {
+            strokeData.push({type: 'polyline', points: s.points, pixels: s.pixels, width: s.width});
+        } else {
+            strokeData.push({type: s.type, pixels: s.pixels});
+        }
+    }
+    var maskPixels = [];
+    if (pendingMask) {
+        for (var j = 0; j < pendingMask.length; j++) {
+            if (pendingMask[j]) maskPixels.push(j);
+        }
+    }
+    var maskInfo = JSON.stringify({numEm: numEm, numEx: numEx, strokes: strokeData});
+    /* Send mask pixels as flat array + strokes as JSON */
+    var maskArr = [];
+    if (pendingMask) { for (var k = 0; k < pendingMask.length; k++) maskArr.push(pendingMask[k]); }
+    sendAction('do_export', { varName: name, maskName: maskName, mask: maskArr, maskInfo: maskInfo });
+}
+
+/* ---- Axes & Scattering Detection ---- */
+var axesEmLoaded = false, axesExLoaded = false;
+
+function onShowAxesVarList(d) {
+    var list = document.getElementById('varSelectList');
+    list.innerHTML = '';
+    var vars = d.variables || [];
+
+    /* Two-step: first pick emission, then excitation */
+    var title = document.querySelector('#varSelectOverlay .modal-title');
+    if (!axesEmLoaded) {
+        title.textContent = 'Select EMISSION axis variable';
+    } else {
+        title.textContent = 'Select EXCITATION axis variable';
+    }
+
+    for (var i = 0; i < vars.length; i++) {
+        var item = document.createElement('div');
+        item.className = 'modal-item';
+        item.innerHTML = '<span class="modal-item-name">' + vars[i].name + '</span>' +
+                         '<span class="modal-item-size">' + vars[i].size + ' pts</span>';
+        item.dataset.varName = vars[i].name;
+        item.addEventListener('click', function() {
+            var name = this.dataset.varName;
+            closeVarSelect();
+            if (!axesEmLoaded) {
+                axesEmLoaded = true;
+                document.getElementById('axesInfoRows').style.display = 'block';
+                document.getElementById('info-em-axis').textContent = name;
+                sendAction('set_axes', { emVar: name });
+                /* Immediately ask for excitation */
+                setTimeout(function() { sendAction('load_axes'); }, 300);
+            } else {
+                axesExLoaded = true;
+                document.getElementById('info-ex-axis').textContent = name;
+                sendAction('set_axes', { exVar: name });
+                /* Both axes loaded, auto-trigger detection */
+                setTimeout(function() { detectFromAxes(); }, 400);
+            }
+        });
+        list.appendChild(item);
+    }
+    document.getElementById('varSelectOverlay').style.display = 'flex';
+}
+
+function detectFromAxes() {
+    clearAllStrokes();
+    setTimeout(function() {
+        sendAction('detect_axes', {ramanShift: 3400});
+    }, 200);
+}
+
+
+function onProposedLines(d) {
+    var lines = d.lines || [];
+    if (!lines || lines.length === 0) {
+        setStatus('info', 'No scattering detected. Try adjusting parameters.');
+        showToast('info', 'No scattering detected', 'Try adjusting the parameters.');
+        return;
+    }
+    var count = 0;
+    for (var i = 0; i < lines.length; i++) {
+        var line = lines[i];
+        var rows = line.rows;
+        var cols = line.cols;
+        if (!rows || rows.length < 2) continue;
+
+        /* Estimate width: median of detected widths, or default 5 */
+        var w = 5;
+        if (line.widths && line.widths.length > 0) {
+            var sorted = line.widths.slice().sort(function(a,b){return a-b;});
+            w = sorted[Math.floor(sorted.length / 2)];
+        }
+        w = Math.max(2, Math.min(20, w));
+
+        /* Preserve curved detector output instead of flattening it to one line. */
+        var points = [];
+        for (var p = 0; p < rows.length; p++) {
+            points.push({row: rows[p], col: cols[p]});
+        }
+        var pixels = computePolylinePixels(points, w);
+        if (pixels.length === 0) continue;
+        strokes.push({type: 'polyline', points: points, pixels: pixels, width: w});
+        rebuildPendingMask();
+        updateStrokeInfo();
+        renderOverlay();
+        count++;
+    }
+    setStatus('success', count + ' scattering stroke(s) detected.');
+    showToast('success', 'Scattering Detected',
+        count + ' curved mask stroke(s) added. Clear or redraw any stroke that needs adjustment.');
+    if (count > 0 && strokes.length > 0) {
+        setDrawTool('freehand');
+        selectStroke(strokes.length - count);
+    }
+}
+
+/* ---- Status ---- */
+function onStatus(d) {
+    setStatus(d.level || 'success', d.message || '');
+    if (d.summary) {
+        document.getElementById('status-summary').textContent = d.summary;
+    }
+    /* Always dismiss processing overlay on terminal status */
+    if (d.level === 'success' || d.level === 'error') {
+        document.getElementById('processing-overlay').classList.remove('active');
+        document.getElementById('btn-apply').disabled = false;
+    }
+    if (d.level === 'success' && d.message && d.message.indexOf('applied') >= 0) {
+        showToast('success', 'Cleaning Applied', d.message);
+    }
+    if (d.level === 'error') {
+        showToast('error', 'Error', d.message);
+    }
+}
+
+/* ====================================================================
+   JET COLORMAP
+   ==================================================================== */
+function jetColor(t) {
+    if (t < 0) t = 0;
+    if (t > 1) t = 1;
+    var r, g, b;
+    if (t < 0.125) {
+        r = 0; g = 0; b = 0.5 + t / 0.125 * 0.5;
+    } else if (t < 0.375) {
+        r = 0; g = (t - 0.125) / 0.25; b = 1;
+    } else if (t < 0.625) {
+        r = (t - 0.375) / 0.25; g = 1; b = 1 - (t - 0.375) / 0.25;
+    } else if (t < 0.875) {
+        r = 1; g = 1 - (t - 0.625) / 0.25; b = 0;
+    } else {
+        r = 1 - (t - 0.875) / 0.125 * 0.5; g = 0; b = 0;
+    }
+    return [Math.round(r * 255), Math.round(g * 255), Math.round(b * 255)];
+}
+
+/* ====================================================================
+   EEM CANVAS RENDERING (DPR-aware)
+   ==================================================================== */
+function renderEEM(canvasId, data, nanMask, cbMaxId, cbMinId, cbCanvasId) {
+    var canvas = document.getElementById(canvasId);
+    if (!canvas || !data || numEm === 0 || numEx === 0) return;
+    canvas.style.display = 'block';
+
+    var chartType = (canvasId === 'original-canvas') ? 'original' : 'cleaned';
+    var z = getZoom(chartType);
+
+    /* Visible range (fractional) */
+    var rMin = z ? z.rMin : 0, rMax = z ? z.rMax : numEm;
+    var cMin = z ? z.cMin : 0, cMax = z ? z.cMax : numEx;
+    var visRows = rMax - rMin;
+    var visCols = cMax - cMin;
+
+    /* Compute scale to fill container */
+    var container = canvas.parentElement;
+    var cbWrap = document.getElementById(cbCanvasId).parentElement;
+    var maxW = container.clientWidth - (cbWrap ? cbWrap.clientWidth + 20 : 0) - 10;
+    var maxH = container.clientHeight - 10;
+
+    var scaleX = Math.max(1, maxW / visCols);
+    var scaleY = Math.max(1, maxH / visRows);
+    var scale  = Math.min(scaleX, scaleY, 20);
+    if (canvasId === 'original-canvas') {
+        currentScale = scale;
+        currentZoomR = rMin;
+        currentZoomC = cMin;
+    }
+
+    var dpr = window.devicePixelRatio || 1;
+    var cw = Math.round(visCols * scale);
+    var ch = Math.round(visRows * scale);
+
+    canvas.width = cw * dpr;
+    canvas.height = ch * dpr;
+    canvas.style.width = cw + 'px';
+    canvas.style.height = ch + 'px';
+    canvas.style.imageRendering = 'pixelated';
+    canvas.style.borderRadius = '8px';
+    canvas.style.border = '1px solid var(--border-color)';
+
+    var ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    /* Find min/max (ignoring NaN) across full data for consistent colormap */
+    var vmin = Infinity, vmax = -Infinity;
+    for (var i = 0; i < data.length; i++) {
+        if (nanMask && nanMask[i]) continue;
+        var v = data[i];
+        if (v < vmin) vmin = v;
+        if (v > vmax) vmax = v;
+    }
+    if (vmin === Infinity) { vmin = 0; vmax = 1; }
+    if (vmax === vmin) vmax = vmin + 1;
+    var range = vmax - vmin;
+
+    /* Visible pixel range (integer) */
+    var r0 = Math.floor(rMin), r1 = Math.min(numEm, Math.ceil(rMax));
+    var c0 = Math.floor(cMin), c1 = Math.min(numEx, Math.ceil(cMax));
+
+    /* Draw visible pixels */
+    ctx.clearRect(0, 0, cw, ch);
+    for (var row = r0; row < r1; row++) {
+        for (var col = c0; col < c1; col++) {
+            var mIdx = row + col * numEm;
+            var val = data[mIdx];
+            var isNan = nanMask && nanMask[mIdx];
+
+            /* Apply pending zeros to original EEM display */
+            if (canvasId === 'original-canvas' && pendingZeros && pendingZeros[mIdx]) {
+                val = 0;
+            }
+
+            var r, g, b;
+            if (isNan) {
+                r = 50; g = 50; b = 50;
+            } else {
+                var t = (val - vmin) / range;
+                var clr = jetColor(t);
+                r = clr[0]; g = clr[1]; b = clr[2];
+            }
+
+            var px = Math.round((col - cMin) * scale);
+            var py = Math.round((row - rMin) * scale);
+            var pw = Math.round((col + 1 - cMin) * scale) - px;
+            var ph = Math.round((row + 1 - rMin) * scale) - py;
+
+            ctx.fillStyle = 'rgb(' + r + ',' + g + ',' + b + ')';
+            ctx.fillRect(px, py, pw, ph);
+        }
+    }
+
+    renderColorbar(cbCanvasId, cbMaxId, cbMinId, vmin, vmax);
+}
+
+/* ====================================================================
+   COLORBAR RENDERING (DPR-aware)
+   ==================================================================== */
+function renderColorbar(cbCanvasId, cbMaxId, cbMinId, vmin, vmax) {
+    var cbCanvas = document.getElementById(cbCanvasId);
+    if (!cbCanvas) return;
+    var cbCtx = cbCanvas.getContext('2d');
+
+    var dpr = window.devicePixelRatio || 1;
+    var w = 20;
+    var h = 200;
+
+    cbCanvas.width = w * dpr;
+    cbCanvas.height = h * dpr;
+    cbCanvas.style.width = w + 'px';
+    cbCanvas.style.height = h + 'px';
+    cbCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    var imgData = cbCtx.createImageData(w, h);
+    var px = imgData.data;
+
+    for (var y = 0; y < h; y++) {
+        var t = 1.0 - y / (h - 1);
+        var c = jetColor(t);
+        for (var x = 0; x < w; x++) {
+            var pi = (y * w + x) * 4;
+            px[pi]     = c[0];
+            px[pi + 1] = c[1];
+            px[pi + 2] = c[2];
+            px[pi + 3] = 255;
+        }
+    }
+
+    cbCtx.putImageData(imgData, 0, 0);
+    document.getElementById(cbMaxId).textContent = vmax.toFixed(2);
+    document.getElementById(cbMinId).textContent = vmin.toFixed(2);
+}
+
+/* ====================================================================
+   RENDER ALL
+   ==================================================================== */
+function renderAll() {
+    if (!dataLoaded) return;
+    renderEEM('original-canvas', eemOriginal, originalNanMask, 'cbMax1', 'cbMin1', 'colorbar-canvas');
+    renderEEM('cleaned-canvas', eemCleaned, null, 'cbMax2', 'cbMin2', 'colorbar-canvas-2');
+    renderOverlay();
+}
+
+function resetZoomEEM(which) {
+    if (which === 'original') { zoomOriginal = null; }
+    else { zoomCleaned = null; }
+    renderAll();
+}
+
+/* ====================================================================
+   ZOOM / PAN on EEM charts
+   ==================================================================== */
+function getZoom(chartType) {
+    return chartType === 'original' ? zoomOriginal : zoomCleaned;
+}
+function setZoom(chartType, z) {
+    if (chartType === 'original') zoomOriginal = z; else zoomCleaned = z;
+}
+
+function handleWheel(e, chartType) {
+    e.preventDefault();
+    if (!dataLoaded || numEm === 0 || numEx === 0) return;
+
+    var factor = e.deltaY > 0 ? 1.15 : (1 / 1.15);
+    var z = getZoom(chartType) || {rMin: 0, rMax: numEm, cMin: 0, cMax: numEx};
+
+    /* Mouse position in data coords */
+    var canvas = document.getElementById(chartType === 'original' ? 'original-canvas' : 'cleaned-canvas');
+    var rect = canvas.getBoundingClientRect();
+    var mx = (e.clientX - rect.left) / rect.width;
+    var my = (e.clientY - rect.top) / rect.height;
+    mx = Math.max(0, Math.min(1, mx));
+    my = Math.max(0, Math.min(1, my));
+
+    var rRange = z.rMax - z.rMin;
+    var cRange = z.cMax - z.cMin;
+    var rMouse = z.rMin + my * rRange;
+    var cMouse = z.cMin + mx * cRange;
+
+    var newRRange = Math.min(numEm, rRange * factor);
+    var newCRange = Math.min(numEx, cRange * factor);
+
+    /* Zoom out limit */
+    if (newRRange >= numEm && newCRange >= numEx) {
+        setZoom(chartType, null);
+        renderAll();
+        return;
+    }
+
+    var newRMin = rMouse - my * newRRange;
+    var newCMin = cMouse - mx * newCRange;
+
+    /* Clamp */
+    newRMin = Math.max(0, Math.min(numEm - newRRange, newRMin));
+    newCMin = Math.max(0, Math.min(numEx - newCRange, newCMin));
+
+    setZoom(chartType, {
+        rMin: newRMin, rMax: newRMin + newRRange,
+        cMin: newCMin, cMax: newCMin + newCRange
+    });
+    renderAll();
+}
+
+function bindEEMChartEvents(wrapperId, chartType) {
+    var wrapper = document.getElementById(wrapperId);
+    wrapper.addEventListener('wheel', function(e) {
+        handleWheel(e, chartType);
+    }, { passive: false });
+    wrapper.addEventListener('dblclick', function() {
+        resetZoomEEM(chartType);
+    });
+
+    /* Drawing events (only on original chart) */
+    if (chartType === 'original') {
+        var overlay = document.getElementById('draw-overlay');
+        overlay.addEventListener('wheel', function(e) {
+            handleWheel(e, 'original');
+        }, { passive: false });
+        overlay.addEventListener('mousedown', handleDrawMouseDown);
+        overlay.addEventListener('contextmenu', function(e) {
+            e.preventDefault();
+            if (lineStart) { lineStart = null; lineEnd = null; renderOverlay(); }
+        });
+        document.addEventListener('mousemove', handleDrawMouseMove);
+        document.addEventListener('mouseup', handleDrawMouseUp);
+    }
+}
+
+/* Keyboard shortcuts for drawing */
+document.addEventListener('keydown', function(e) {
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+    if (e.key === 'b' || e.key === 'B') { setDrawTool('freehand'); }
+    if (e.key === 'l' || e.key === 'L') { setDrawTool('line'); }
+    if (e.key === 'z' && !e.ctrlKey) { setDrawTool('zeros'); }
+    if (e.key === 'Escape') {
+        lineStart = null; lineEnd = null;
+        deselectStroke();
+        renderOverlay();
+    }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && selectedStrokeIdx >= 0) {
+        e.preventDefault();
+        deleteSelectedStroke();
+    }
+    if (e.ctrlKey && e.key === 'z') {
+        e.preventDefault();
+        undoLastStroke();
+    }
+});
+
+/* ====================================================================
+   TOAST NOTIFICATIONS
+   ==================================================================== */
+function showToast(type, title, message, duration) {
+    duration = duration || 4000;
+    var container = document.getElementById('toast-container');
+    var toast = document.createElement('div');
+    toast.className = 'toast toast-' + type;
+
+    var icons = { success: '&#10003;', error: '&#10007;', info: '&#8505;', warning: '&#9888;' };
+    toast.innerHTML =
+        '<div class="toast-icon">' + (icons[type] || '&#8226;') + '</div>' +
+        '<div class="toast-content">' +
+            '<div class="toast-title">' + title + '</div>' +
+            '<div class="toast-message">' + message + '</div>' +
+        '</div>' +
+        '<button class="toast-close" onclick="this.parentElement.remove()">&#215;</button>';
+
+    container.appendChild(toast);
+
+    setTimeout(function() {
+        toast.style.animation = 'toastSlideOut 0.3s ease forwards';
+        setTimeout(function() { if (toast.parentElement) toast.remove(); }, 300);
+    }, duration);
+}
+
+/* ====================================================================
+   STATUS BAR
+   ==================================================================== */
+function setStatus(type, message) {
+    var ind = document.getElementById('status-indicator');
+    document.getElementById('status-message').textContent = message || '';
+    ind.className = 'status-indicator';
+    if (type === 'error') ind.classList.add('error');
+    else if (type === 'processing' || type === 'info') ind.classList.add('processing');
+    /* success uses default green */
+}
+
+/* ====================================================================
+   HELP MODAL (3 pages)
+   ==================================================================== */
+function showHelp() {
+    var ov = document.createElement('div');
+    ov.className = 'modal-overlay';
+    var md = document.createElement('div');
+    md.className = 'modal';
+    md.style.maxWidth = '520px';
+
+    var currentPage = 0;
+    var totalPages = 3;
+    var stepStyle = 'display:flex;gap:12px;align-items:flex-start;margin-bottom:10px;';
+    var stepBadge = 'width:28px;height:28px;border-radius:50%;background:var(--accent-primary);color:white;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;flex-shrink:0;';
+
+    var pages = [
+        '<div style="font-size:15px;color:var(--text-secondary);line-height:1.7;">' +
+        '<div style="font-size:16px;font-weight:600;color:var(--text-primary);margin-bottom:12px;">Quick Start</div>' +
+        '<div style="' + stepStyle + '">' +
+            '<div style="' + stepBadge + '">1</div>' +
+            '<div><b>Load Data</b> - Click "Load Data" to select an EEM variable (2-D or 3-D) from the workspace.</div>' +
+        '</div>' +
+        '<div style="' + stepStyle + '">' +
+            '<div style="' + stepBadge + '">2</div>' +
+            '<div><b>Inspect + Draw</b> - For 3-D cubes, Mean EEM is active by default. Use the visible Per Sample toggle above the plot, then use the arrows/index in per-sample mode.</div>' +
+        '</div>' +
+        '<div style="' + stepStyle + '">' +
+            '<div style="' + stepBadge + '">3</div>' +
+            '<div><b>Estimate + Choose Method</b> - Click "Estimate" for automatic component detection, pick a method (SVD, PARAFAC, O-ALS, MCR-ALS), and click "Apply."</div>' +
+        '</div>' +
+        '<div style="display:flex;gap:12px;align-items:flex-start;">' +
+            '<div style="' + stepBadge + '">4</div>' +
+            '<div><b>Export</b> - Save the cleaned data, mask, and strokes to the MATLAB workspace.</div>' +
+        '</div></div>',
+
+        '<div style="font-size:15px;color:var(--text-secondary);line-height:1.7;">' +
+        '<div style="font-size:16px;font-weight:600;color:var(--text-primary);margin-bottom:12px;">Cleaning Methods</div>' +
+        '<div style="margin-bottom:12px;"><b>Replace with NaN</b> - Sets masked pixels to NaN. Useful when downstream algorithms handle missing data.</div>' +
+        '<div style="margin-bottom:12px;"><b>Interpolation (pchip)</b> - Piecewise cubic Hermite interpolation along emission. Uses 4 known values on each side of the gap (Bahram et al., 2006; Rinnan &amp; Andersen, 2005). Fast, no iterations.</div>' +
+        '<div style="margin-bottom:12px;"><b>SVD Imputation</b> - Iterative truncated SVD. For 3D data, unfolds along emission mode. Unconstrained.</div>' +
+        '<div style="margin-bottom:12px;"><b>PARAFAC-ALS</b> - Trilinear decomposition with non-negative constraints (FNNLS). NaN-aware: each factor update uses only known entries, known pixels are restored exactly, and only masked pixels are filled. 3D only.</div>' +
+        '<div style="margin-bottom:12px;"><b>O-ALS</b> - Orthogonalized ALS (Gomez-Sanchez et al., 2024). Runs directly on 2-D EEMs and on the mode-2 unfolded cube for 3-D data. Multiple random initializations ("Runs"), best by LOF.</div>' +
+        '<div><b>MCR-ALS</b> - Multivariate Curve Resolution. Non-negative constraints on scores and spectra via FNNLS (Bro &amp; De Jong, 1997). NaN-aware. Works for 2D and 3D.</div></div>',
+
+        '<div style="font-size:15px;color:var(--text-secondary);line-height:1.7;">' +
+        '<div style="font-size:16px;font-weight:600;color:var(--text-primary);margin-bottom:12px;">Drawing Tools &amp; Shortcuts</div>' +
+        '<table style="width:100%;font-size:14px;border-collapse:collapse;">' +
+        '<tr><td style="padding:6px 0;font-weight:600;color:var(--text-primary);width:40%;">B</td><td style="padding:6px 0;">Freehand brush tool (NaN mask)</td></tr>' +
+        '<tr><td style="padding:6px 0;border-top:1px solid var(--border-color);font-weight:600;color:var(--text-primary);">L</td><td style="padding:6px 0;border-top:1px solid var(--border-color);">Straight line tool: click-and-drag to place (NaN mask)</td></tr>' +
+        '<tr><td style="padding:6px 0;border-top:1px solid var(--border-color);font-weight:600;color:var(--text-primary);">Z</td><td style="padding:6px 0;border-top:1px solid var(--border-color);">Insert zeros tool (stabilizes PARAFAC)</td></tr>' +
+        '<tr><td style="padding:6px 0;border-top:1px solid var(--border-color);font-weight:600;color:var(--text-primary);">Ctrl + Z</td><td style="padding:6px 0;border-top:1px solid var(--border-color);">Undo last stroke</td></tr>' +
+        '<tr><td style="padding:6px 0;border-top:1px solid var(--border-color);font-weight:600;color:var(--text-primary);">Delete</td><td style="padding:6px 0;border-top:1px solid var(--border-color);">Remove selected stroke</td></tr>' +
+        '<tr><td style="padding:6px 0;border-top:1px solid var(--border-color);font-weight:600;color:var(--text-primary);">Esc / Right-click</td><td style="padding:6px 0;border-top:1px solid var(--border-color);">Cancel line placement</td></tr>' +
+        '<tr><td style="padding:6px 0;border-top:1px solid var(--border-color);font-weight:600;color:var(--text-primary);">Scroll wheel</td><td style="padding:6px 0;border-top:1px solid var(--border-color);">Zoom in/out (centered on mouse)</td></tr>' +
+        '<tr><td style="padding:6px 0;border-top:1px solid var(--border-color);font-weight:600;color:var(--text-primary);">Double-click</td><td style="padding:6px 0;border-top:1px solid var(--border-color);">Reset zoom</td></tr>' +
+        '<tr><td style="padding:6px 0;border-top:1px solid var(--border-color);font-weight:600;color:var(--text-primary);">Ctrl + D</td><td style="padding:6px 0;border-top:1px solid var(--border-color);">Toggle dark mode</td></tr>' +
+        '</table>' +
+        '<div style="margin-top:14px;padding:10px 12px;background:var(--bg-secondary);border-radius:8px;font-size:13px;color:var(--text-secondary);line-height:1.6;">' +
+            '<b style="color:var(--text-primary);">Tip:</b> Click a placed straight line to select it. Drag endpoints to adjust, drag the body to move. Auto-detected Axes strokes follow curved scatter paths and can be cleared/redrawn if needed.' +
+        '</div></div>'
+    ];
+
+    function buildHTML() {
+        var h = '<div class="modal-title">EEM Cleaner - Help</div>';
+        for (var i = 0; i < totalPages; i++) {
+            h += '<div class="help-page' + (i === currentPage ? ' active' : '') + '">' + pages[i] + '</div>';
+        }
+        h += '<div class="help-dots">';
+        for (var i = 0; i < totalPages; i++) {
+            h += '<div class="help-dot' + (i === currentPage ? ' active' : '') + '" data-page="' + i + '"></div>';
+        }
+        h += '</div>';
+        h += '<div class="modal-btns">';
+        if (currentPage > 0) h += '<button class="btn-secondary btn-sm" id="help-prev">Previous</button>';
+        if (currentPage < totalPages - 1) h += '<button class="btn-primary btn-sm" id="help-next">Next</button>';
+        else h += '<button class="btn-primary btn-sm" id="help-close">Close</button>';
+        h += '</div>';
+        return h;
+    }
+
+    function render() {
+        md.innerHTML = buildHTML();
+        var dots = md.querySelectorAll('.help-dot');
+        for (var i = 0; i < dots.length; i++) {
+            dots[i].onclick = function() { currentPage = parseInt(this.dataset.page); render(); };
+        }
+        var prevBtn = document.getElementById('help-prev');
+        var nextBtn = document.getElementById('help-next');
+        var closeBtn = document.getElementById('help-close');
+        if (prevBtn) prevBtn.onclick = function() { currentPage--; render(); };
+        if (nextBtn) nextBtn.onclick = function() { currentPage++; render(); };
+        if (closeBtn) closeBtn.onclick = function() { ov.remove(); };
+    }
+
+    md.innerHTML = '';
+    ov.appendChild(md);
+    document.body.appendChild(ov);
+    render();
+    ov.onclick = function(e) { if (e.target === ov) ov.remove(); };
+}
+
+/* ====================================================================
+   RESIZE HANDLE (panel divider)
+   ==================================================================== */
+var isResizing = false;
+
+function initResizeHandle() {
+    var handle = document.getElementById('resize-handle');
+    var panel = document.getElementById('controls-panel');
+
+    handle.addEventListener('mousedown', function(e) {
+        e.preventDefault();
+        isResizing = true;
+        handle.classList.add('active');
+        document.body.style.cursor = 'col-resize';
+        document.body.style.userSelect = 'none';
+    });
+
+    document.addEventListener('mousemove', function(e) {
+        if (!isResizing) return;
+        var newWidth = e.clientX;
+        if (newWidth < 220) newWidth = 220;
+        if (newWidth > 600) newWidth = 600;
+        panel.style.width = newWidth + 'px';
+        renderAll();
+    });
+
+    document.addEventListener('mouseup', function() {
+        if (isResizing) {
+            isResizing = false;
+            var h = document.getElementById('resize-handle');
+            if (h) h.classList.remove('active');
+            document.body.style.cursor = '';
+            document.body.style.userSelect = '';
+            renderAll();
+        }
+    });
+}
+
+/* ====================================================================
+   INITIALIZATION
+   ==================================================================== */
+document.addEventListener('DOMContentLoaded', function() {
+    restoreDarkMode();
+    onMethodChange();
+    initResizeHandle();
+    bindEEMChartEvents('original-wrapper', 'original');
+    bindEEMChartEvents('cleaned-wrapper', 'cleaned');
+    setDrawTool('freehand');
+
+    var resizeTimeout = null;
+    window.addEventListener('resize', function() {
+        clearTimeout(resizeTimeout);
+        resizeTimeout = setTimeout(function() { renderAll(); }, 150);
+    });
+
+    /* Init htmlComponent if already available */
+    if (window.htmlComponent) {
+        setup(window.htmlComponent);
+    }
+});
+
+/* Fallback: MATLAB may set htmlComponent after DOMContentLoaded */
+if (document.readyState === 'complete' || document.readyState === 'interactive') {
+    setTimeout(function() {
+        if (window.htmlComponent) setup(window.htmlComponent);
+    }, 50);
+}
+</script>
+</body>
+</html>
