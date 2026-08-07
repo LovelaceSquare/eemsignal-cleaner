@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using this metadata."
+type: software
+title: "EEM Cleaner GUI"
+version: "4.1"
+date-released: 2026-05-17
+authors:
+  - family-names: "Gómez-Sánchez"
+    given-names: "Adrián"
+repository-code: "https://github.com/LovelaceSquare/eemsignal-cleaner"
+url: "https://lovelacesquare.org/the-square/codes/eem-cleaner"
+license: MIT
+keywords:
+  - chemometrics
+  - matlab
+  - preprocessing
+  - missing-data
+  - visualization
+  - eem
+  - excitation-emission-matrix
+  - fluorescence-spectroscopy
